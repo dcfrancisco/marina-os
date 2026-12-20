@@ -1,6 +1,6 @@
 # Work Packages
 
-Current MarinaOS priority and approval boundaries: [Linux foundation reconciliation](../reports/MARINAOS-LINUX-FOUNDATION-RECONCILIATION-2026-11-09.md). ADR-0053–0062 and WP-0112–0124 are absent from the reviewed source; no replacement IDs have been allocated. ADR-0048/0049 are withdrawn from project scope.
+Current MarinaOS priority and approval boundaries: [Linux foundation reconciliation](../reports/MARINAOS-LINUX-FOUNDATION-RECONCILIATION-2026-11-09.md), [master ADR reconciliation 2026-12-20](../reports/MARINAOS-MASTER-ADR-RECONCILIATION-2026-12-20.md), and ADR-0048/0049 withdrawal from active scope.
 
 Current Talvik qualification and next gates: [reports index](../reports/README.md) and [2026-11-01 status](../reports/TALVIK-STATUS-2026-11-01.md).
 

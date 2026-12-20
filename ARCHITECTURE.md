@@ -11,6 +11,9 @@
 
 OID is a modular, intent-driven Linux desktop environment. It augments the terminal while keeping the terminal as the primary interface. The system coordinates operations; it does not silently become the operating system or hide actions from the user.
 
+The expanded MarinaOS architecture baseline and cognitive/distributed logical
+model are tracked in [docs/MARINAOS-CONSOLIDATED-ARCHITECTURE.md](docs/MARINAOS-CONSOLIDATED-ARCHITECTURE.md).
+
 ## Initial boundaries
 
 ```mermaid

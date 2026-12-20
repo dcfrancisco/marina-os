@@ -12,6 +12,20 @@ The [reconciliation report](reports/MARINAOS-LINUX-FOUNDATION-RECONCILIATION-202
 contains the source findings, conflict matrix and M0 dependency sequence. Existing
 ADRs retain their recorded status; amended proposals still require review.
 
+## Product and component identity boundaries
+
+- **MarinaOS:** Linux operating system and deployment environment.
+- **Marina:** persistent logical intelligence identity (proposed), independent
+  from any single model/runtime process.
+- **Talvik:** optional independently installable inference runtime.
+- **Guardian:** independent governance/authorization boundary that must remain
+  enforceable even when model services are unavailable.
+- **Node agent:** authenticated managed-node component; not an independent
+  Marina personality by default.
+
+These are architectural contracts. They do not claim implemented cognitive or
+distributed functionality in the current repository.
+
 ## Foundation responsibilities
 
 | Component | Responsibility | Current implementation / boundary |
@@ -33,6 +47,14 @@ requires Talvik (`console/src/tui.rs:48`); it cannot serve as the only M0 login 
 administration surface. Companion UI, desktop, local inference and model
 integration implementation are outside M0. OIP and Delivery One/Delivery OS have
 no architectural or implementation role in this project.
+
+## Cognitive architecture relationship (proposed)
+
+The post-M0 architecture adds optional cognitive-plane contracts for identity,
+memory, reflection, bounded proactive assistance, governed self-improvement,
+and distributed-node coordination. These contracts are tracked in ADR-0063
+through ADR-0070 and remain **Proposed** pending founder review and staged
+implementation evidence.
 
 ## Release boundary
 
