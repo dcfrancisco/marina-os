@@ -19,7 +19,7 @@
 | Local inference | `runtime`, `crates/model-runner`, `runtime/adapters/llama-cpp` | Talvik runtime, native boundary, model lifecycle and streaming implemented to documented scope | Talvik package | Extract/package; do not move inference internals |
 | Clients | `console`, `crates/model-client` | TTY and API clients exist | Marina UX clients | Compatibility rename only after accepted brand decision |
 | Linux packaging/image | `packaging`, `image`, `scripts` | DEB/RPM/archive and image composition assets exist; boot qualification remains open | MarinaOS distribution track | Preserve workflows; qualify clean Linux/VM |
-| External intelligence | No native Marina provider boundary yet | OIP references are documented, not local authority | Optional OIP adapter | Add after native local path is proven |
+| External intelligence | No native Marina provider boundary yet | Historical OIP references only | No MarinaOS dependency | Out of current project scope |
 
 Unavailable repositories: no separate MarinaOS or Delivery OS repository was
 accessible in this workspace. No source files in those projects are assumed.
@@ -34,6 +34,9 @@ accessible in this workspace. No source files in those projects are assumed.
 4. Add ADR and tests when an invariant or public interface changes.
 5. Do not introduce a privileged daemon or unrestricted shell bridge as part
    of the naming consolidation.
+6. Preserve historical OID terminology as compatibility/migration context only;
+   it is not a competing active product authority.
+7. OIP and DeliveryOS/Delivery One remain outside MarinaOS architecture scope.
 
 ## Executable sequence
 

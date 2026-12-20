@@ -1,30 +1,22 @@
-# MarinaOS architecture glossary
+# MarinaOS architecture glossary (Phase 2)
 
-- **MarinaOS:** Linux operating-system product and deployment environment.
-- **Marina:** Persistent logical intelligence identity operating through
-  governed capabilities.
-- **Talvik:** Independently installable backend-neutral inference runtime.
-- **Guardian:** Cross-cutting governance boundary for policy, authorization,
-  approval, verification, and audit enforcement.
-- **Node agent:** Authenticated execution/observation component on managed
-  nodes; not an independent Marina identity by default.
-- **Capability:** Typed operation contract with explicit schema, permissions,
-  risks, and verification.
-- **Skill:** Deterministic, model-assisted, or hybrid implementation that uses
-  capabilities under governance.
-- **Identity manifest:** Versioned authoritative Marina identity contract
-  separate from model/runtime artifacts.
-- **Episodic memory:** Time-bound records of interactions and events.
-- **Semantic memory:** Structured knowledge records with provenance and
-  confidence.
-- **Procedural memory:** Learned workflow/skill preferences and methods.
-- **Working memory:** Short-lived contextual state for active tasks.
-- **Restore quarantine:** Mandatory post-restore state before rebinding trust.
-- **Evidence:** Immutable operational records for plan/approval/execution/
-  verification/recovery.
-- **Degraded mode:** System remains operational with reduced optional services.
-- **Model gateway:** Routing and policy layer between orchestration and Talvik
-  or optional remote providers.
-- **Sovereignty:** Ability to operate without mandatory dependency on one
-  external model/provider platform.
-
+- **MarinaOS:** Linux operating-system product and intelligent deployment environment.
+- **Marina:** persistent logical intelligence identity (proposed), independent of a single model runtime.
+- **Talvik:** independently installable inference runtime for model execution lifecycle.
+- **Guardian:** independent authority for authentication, authorization, approvals, delegation constraints, and policy enforcement.
+- **Sentinel:** logical responsibility for observation, anomaly detection, verification, and evidence.
+- **Orchestrator:** logical responsibility for goals, planning, skills, task coordination, and recovery workflows.
+- **Node agent:** authenticated managed-system execution and observation component.
+- **Specialist agent:** bounded domain worker supervised by Marina and constrained by Guardian policy.
+- **Execution contract:** authorization-bound envelope for operation, parameters, target, principal, and validity window.
+- **Sensing lease:** revocable authorization token for bounded observation sessions.
+- **Observation session:** purpose-bound capture/processing window with explicit consent and retention boundaries.
+- **Identity manifest:** authoritative versioned Marina identity record.
+- **Personality profile:** mutable behavior and communication traits under governed adaptation.
+- **Behavioral continuity:** evidence-backed persistence of identity traits across model/runtime changes.
+- **Learning domain:** one governed adaptation category (knowledge, preferences, routing, workflows, model adaptation, etc.).
+- **Candidate artifact:** immutable proposed change (data/config/software/model/workflow) pending evaluation and authorization.
+- **Model sovereignty:** local-first model lifecycle with provenance, integrity, licensing, and provider-independence controls.
+- **Distributed delegation lease:** time-bounded node authorization for scoped operations.
+- **Commercial isolation:** separation of identity, memory, credentials, and policy domains across customer deployments.
+- **Degraded mode:** safe reduced operation when optional services are unavailable.

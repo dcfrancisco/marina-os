@@ -1,82 +1,107 @@
 # ADR-0067: Governed self-improvement and software self-updating
 
 - Status: Proposed
-- Date: 2026-12-20
+- Date: 2026-12-20 (amended 2026-12-20, Phase 2 reconciliation)
 - Owner: MarinaOS architecture
-- Scope: Improvement lifecycle and controlled update proposals
-- Related: ADR-0051, ADR-0060, ADR-0066
+- Scope: Improvement lifecycle, independent evaluation, and controlled deployment
+- Related: ADR-0051, ADR-0060, ADR-0066, ADR-0071
 - Related work packages: Proposed backlog subject
 
 ## Context and problem statement
 
-Marina is expected to propose improvements to software, skills, routing, and
-configuration without self-authorizing deployment or policy changes.
+Marina should identify improvements to knowledge, workflows, skills, routing,
+configuration, and software, but must never become sole authority for safety or
+benefit decisions.
 
 ## Architectural drivers
 
 - Separation of proposal and deployment authority.
-- Reproducible evaluation and rollback.
-- Protection against recursive error amplification.
+- Independent reproducible evaluation.
+- Regression/poisoning/manipulation resistance.
+- Explicit rollback and termination of recursive improvement cycles.
 
 ## Considered alternatives
 
 - Automatic self-deployment of generated changes.
-- Restrict system to static behavior with no adaptation proposals.
+- No improvement proposals at all.
 
 ## Proposed decision
 
-Use a governed improvement lifecycle:
+Every improvement candidate SHALL follow this governed lifecycle:
 
-Observe → Hypothesize → Propose → Isolate candidate → Evaluate →
-Authorize → Deploy staged rollout → Monitor → Roll back if needed.
+1. **Candidate registration** with stable candidate identity.
+2. **Hypothesis statement** and baseline reference.
+3. **Change classification** (data, config, software, model, workflow, policy-adjacent).
+4. **Impact analysis** (security, reliability, cost, privacy, compatibility).
+5. **Evaluation plan** with acceptance/rejection criteria.
+6. **Independent evaluation** with reproducible artifacts.
+7. **Security review** and regression review.
+8. **Deployment authorization** by independent authority.
+9. **Staged deployment and monitoring**.
+10. **Rollback or promotion** decision with explicit conditions.
 
-All candidate changes are immutable versioned artifacts with lineage and
-evaluation evidence.
+The candidate generator cannot be the sole approver or evaluator.
 
 ## Rationale
 
-This allows adaptation while preserving independent governance boundaries.
+This enables controlled engineering evolution rather than unrestricted recursive
+self-modification.
 
 ## Architectural boundaries
 
-- Self-improvement cannot modify security authority or approval policy directly.
-- Guardian/policy updates require separate governance workflow.
+- Improvements cannot modify Guardian authority, approval requirements, or policy
+  enforcement paths without separate governance process.
+- Evaluation criteria and datasets are independently governed artifacts.
+- Training completion or code generation never implies automatic production activation.
 
 ## Security and privacy implications
 
-Requires sandboxed evaluation, security review, and strict approval controls.
+The architecture must prevent candidates from:
 
-## Operational/resource/migration implications
+- manipulating evaluation datasets,
+- weakening tests,
+- reducing approval gates,
+- concealing regressions,
+- self-promoting under degraded reviewer availability.
 
-Needs evaluation infrastructure, candidate stores, and rollback orchestration.
+## Operational/resource implications
+
+Requires candidate registry, immutable artifact store, evaluation workers,
+review queues, and rollback playbooks.
 
 ## Consequences and trade-offs
 
-- **Positive:** controlled evolution with accountability.
-- **Negative:** slower deployment vs autonomous self-modification.
+- **Positive:** measurable adaptation with strong governance.
+- **Negative:** slower rollout and increased review overhead.
 
 ## Failure modes
 
-- Candidate deployment without independent evaluation.
-- Feedback loops reinforcing regressions.
+- Circular self-approval path.
+- Evaluation harness drift invisible to reviewers.
+- Endless recursive proposal loops with no stop condition.
 
 ## Dependencies
 
-ADR-0066 adaptation boundaries and ADR-0051/0060 update contracts.
+ADR-0066 bounded initiative, ADR-0051/0060 update lifecycle, ADR-0071 authority model.
 
 ## Testable acceptance criteria
 
-1. No candidate can deploy without explicit approval and evaluation evidence.
-2. Rollback path exists and is exercised for each deployed candidate class.
+1. Every candidate has stable ID, hypothesis, baseline, and evaluation plan.
+2. No candidate deploys without independent evaluation + authorization artifacts.
+3. Negative tests detect attempts to weaken approval/test controls.
+4. Recursive improvement cycles terminate on explicit stop conditions
+   (budget/time/failure thresholds).
+5. Rollback drills exist for each deployed candidate class.
 
 ## Required implementation evidence
 
-Evaluation reproducibility logs, approval artifacts, and rollback drill results.
+Candidate lineage logs, reproducibility outputs, security/regression reviews,
+approval artifacts, monitoring records, and rollback drill evidence.
 
 ## Supersession relationships
 
-None.
+Expands the initial proposal in this ADR; no status change.
 
 ## Open questions
 
-- Final authority model for improvement approval roles.
+- Final role model for independent approvers/evaluators in single-operator deployments.

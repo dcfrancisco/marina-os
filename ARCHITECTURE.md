@@ -13,6 +13,9 @@ OID is a modular, intent-driven Linux desktop environment. It augments the termi
 
 The expanded MarinaOS architecture baseline and cognitive/distributed logical
 model are tracked in [docs/MARINAOS-CONSOLIDATED-ARCHITECTURE.md](docs/MARINAOS-CONSOLIDATED-ARCHITECTURE.md).
+Phase 2 hardening clarifies independent Guardian authority, executor-side
+authorization validation, explicit egress controls, and ambient/physical safety
+boundaries through ADR-0071 through ADR-0078 (all proposed).
 
 ## Initial boundaries
 

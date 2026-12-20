@@ -13,9 +13,11 @@ the task is covered here.
 
 ## Mission
 
-OID (Open Intelligence Desktop) is a Linux-first, Rust-based AI desktop/OS and
-keyboard-first console. Talvik (provisional name) is the cross-platform standalone model-runner
-service for Linux, macOS, and Windows; OID is one client of its public API.
+MarinaOS is the Linux operating-system product and intelligent deployment
+environment. Marina is the persistent logical intelligence (proposed), and
+Talvik (provisional name) is the cross-platform standalone model-runner service
+for Linux, macOS, and Windows. OID is a historical/client identity and remains
+an implementation compatibility layer in current source.
 The product goal is a computer users can prompt to inspect, plan, operate,
 verify, recover, and maintain itself under explicit policy and human approval
 boundaries.
@@ -48,11 +50,17 @@ policy, health, and resource fit.
 - The canonical user installation is `$HOME/.marina` on Linux/macOS and the
   equivalent per-user Talvik home on Windows; binaries, native libraries, and
   models do not belong in the source repository.
-- Talvik must expose a versioned API usable by OID, AI assistants, and other
+- Talvik must expose a versioned API usable by MarinaOS/OID, AI assistants, and other
   system clients; OpenAI-compatible HTTP is an edge, not the internal API.
 - Only Talvik is a cross-platform release for Linux, macOS, and Windows. OID
   and the AI desktop/OS are Linux-first; a dedicated OID model may be served
   by Talvik but must never bypass OID policy, approval, evidence, or skills.
+- Guardian authority is independent: model output, orchestration, and
+  subordinate agents never self-authorize privileged execution.
+- New or amended ADRs in the 0063+ cognitive/distributed/interface architecture
+  stream are proposals until founder acceptance.
+- Linux foundation work (Stream A) takes precedence over optional cognitive
+  implementation work (Stream B).
 
 ## Working rules
 

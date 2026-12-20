@@ -1,83 +1,93 @@
 # ADR-0068: Model sovereignty and distributed node architecture
 
 - Status: Proposed
-- Date: 2026-12-20
+- Date: 2026-12-20 (amended 2026-12-20, Phase 2 reconciliation)
 - Owner: MarinaOS architecture
-- Scope: Provider independence, model supply chain, and multi-node control
-- Related: ADR-0011, ADR-0020, ADR-0047, ADR-0063
+- Scope: Parent architecture record linking model sovereignty and distributed-node domains
+- Related: ADR-0011, ADR-0020, ADR-0047, ADR-0063, ADR-0072, ADR-0073
 - Related work packages: Proposed backlog subject
 
 ## Context and problem statement
 
-MarinaOS needs a long-term architecture for provider independence, model supply
-chain integrity, and one logical Marina coordinating multiple authorized nodes.
+This ADR originally combined two distinct lifecycle domains:
+
+1. model sovereignty / artifact governance; and
+2. distributed node identity, delegation, and execution.
+
+They have different owners, threat surfaces, test strategies, and rollout
+cadences.
 
 ## Architectural drivers
 
-- Offline-capable operation and provider independence.
-- Cryptographic model/artifact provenance.
-- Multi-node enrollment, trust, and bounded delegation.
+- Preserve one coherent parent narrative while reducing decision overload.
+- Maintain traceability for prior references to ADR-0068.
+- Avoid premature supersession before replacement ADRs are accepted.
 
 ## Considered alternatives
 
-- Single-provider mandatory architecture.
-- Fully autonomous subordinate agents with inherited central authority.
+- Keep all concerns in one ADR indefinitely.
+- Supersede ADR-0068 immediately when split ADRs are proposed.
 
 ## Proposed decision
 
-Adopt provider-neutral model governance and distributed control contracts:
+ADR-0068 remains as the **parent architecture record**. Detailed contracts are
+split into:
 
-- Verified model artifact registries with provenance/licensing metadata.
-- Optional remote providers with explicit egress policy.
-- One authoritative Marina identity supervising authenticated node agents.
-- Independent node-local essential operation when central Marina is unavailable.
+- ADR-0072 — model sovereignty and artifact supply-chain governance.
+- ADR-0073 — distributed node identity, delegation, and execution governance.
+
+ADR-0068 is not superseded at this stage. Supersession can be considered only
+after successor ADRs are accepted and cross-references are updated.
 
 ## Rationale
 
-This balances sovereignty and resilience without forcing monolithic deployment.
+This preserves historical continuity while enabling clearer and independently
+verifiable decisions.
 
 ## Architectural boundaries
 
-- Talvik remains inference runtime authority, not OS governance authority.
-- Node agents execute bounded capabilities and validate local authorization.
+- Talvik remains inference runtime authority, not policy/governance authority.
+- Node execution authority remains bounded by Guardian policy contracts.
+- Model output cannot directly authorize node actions.
 
 ## Security and privacy implications
 
-Requires encrypted/authenticated transport, replay protection, credential
-rotation, and node revocation workflows.
+Separation clarifies controls for licensing/provenance on one side and
+authentication/revocation/partition handling on the other.
 
-## Operational/resource/migration implications
+## Operational/resource implications
 
-Introduces node lifecycle, topology health, and distributed audit complexity.
+Separate workstreams, test suites, and release gates become possible without
+breaking historical references.
 
 ## Consequences and trade-offs
 
-- **Positive:** resilient multi-environment operation and vendor flexibility.
-- **Negative:** higher coordination and security-operations complexity.
+- **Positive:** improved clarity, ownership, and verification.
+- **Negative:** temporary multi-ADR navigation overhead.
 
 ## Failure modes
 
-- Identity fork across distributed writers.
-- Compromised node continuing unauthorized operations after revocation failure.
+- Split ADRs drift without parent cross-reference maintenance.
+- Consumers assume split implies acceptance.
 
 ## Dependencies
 
-ADR-0063 identity authority and ADR-0042 governance enforcement.
+ADR-0063 identity architecture and ADR-0071 authorization enforcement.
 
 ## Testable acceptance criteria
 
-1. Node enrollment/revocation flows are authenticated and auditable.
-2. Provider outage does not block baseline local operation.
+1. ADR-0072 and ADR-0073 provide explicit contracts and acceptance criteria.
+2. Traceability docs map both domains separately while preserving ADR-0068 references.
+3. No supersession claim is made until founder acceptance of successor ADRs.
 
 ## Required implementation evidence
 
-Distributed enrollment tests, revocation tests, and model artifact integrity
-validation evidence.
+Decision-trace updates, matrix updates, and future domain-specific verification artifacts.
 
 ## Supersession relationships
 
-Consolidates candidate topics previously scattered across roadmap and proposal docs.
+Parent record retained; not superseded.
 
 ## Open questions
 
-- Transport protocol and credential format for node coordination.
+- Acceptance order for ADR-0072 and ADR-0073.

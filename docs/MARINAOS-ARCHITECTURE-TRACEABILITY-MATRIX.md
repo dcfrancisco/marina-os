@@ -1,23 +1,34 @@
-# MarinaOS architecture traceability matrix (2026-12-20)
+# MarinaOS architecture traceability matrix (Phase 2, 2026-12-20)
 
-| Architectural requirement | Source/historical decision | Existing ADR | Proposed new/amended ADR | Existing component | Implementation status | Verification status | Dependencies | Open questions | Review priority |
+Source for founder requirements in this matrix: **Phase 2 assignment prompt, 2026-12-20**.
+
+| Requirement | Source | Related ADR(s) | Architecture owner | Approval status | Implementation status | Verification status | Dependencies | Evidence references | Open decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Linux product boundary | 2026-11-09 reconciliation | 0050, 0052 | 0053 | packaging/image scripts | CONTRACT DEFINED | NOT TESTED (full M0) | WP-0088/0089 | Final naming migration timing | High |
-| Ubuntu 24.04 amd64 baseline | Reconciliation + image docs | 0050 | 0054 | image manifest + builder | SOURCE PRESENT | VM QUALIFIED: no | WP-0088 | Expansion architecture support plan | High |
-| Layered package ownership | Package conflict findings | 0046, 0052 | 0055 | package scripts | SOURCE PRESENT | TESTED (rootless dpkg), VM: no | WP-0089 | Migration/replace policy | High |
-| Boot/degraded operation split | readiness findings | 0043, 0050 | 0056 | systemd units/readiness scripts | CONTRACT DEFINED | NOT TESTED for full M0 | WP-0088 | Readiness API format | High |
-| Authenticated local IPC | governance model | 0041, 0042 | 0057 | marinaos-core read-only slice | SOURCE PRESENT | TESTED (unit), distro: no | WP-0104 | Cross-node transport | High |
-| Linux privilege architecture | security principles | 0006, 0042 | 0058 | policy/evidence/coordinator crates | SOURCE PRESENT | TESTED (crate scope) | WP-0071 | Policy distribution ownership | High |
-| Installer/image pipeline | image implementation report | 0050, 0052 | 0059 | build scripts/tests | SOURCE PRESENT | VM boot gate partial | WP-0088 | ISO strategy timing | High |
-| Upgrade/migration/rollback | update ADR scope | 0051 | 0060 | package lifecycle scripts | CONTRACT DEFINED | NOT TESTED end-to-end | WP-0089 | RTO/RPO targets | High |
-| Truthful claim policy | qualification reporting | 0052 | 0061 | reports/matrices | CONTRACT DEFINED | N/A docs | release process | Hardware matrix breadth | Medium |
-| Deferred AI boundary | scope directives | 0038, 0053 | 0062 | roadmap/docs | CONTRACT DEFINED | N/A docs | M0 completion | Trigger to activate AI phases | High |
-| Persistent Marina identity | expanded product vision | 0036, 0044 | 0063 | none authoritative yet | PROPOSED | DEFERRED | post-M0 | storage + writer fencing | High |
-| Identity continuity/restore | expanded product vision | none | 0064 | none | PROPOSED | DEFERRED | 0063 | key custody | High |
-| Memory lifecycle governance | expanded product vision | 0044 | 0065 | context/memory docs only | PROPOSED | DEFERRED | 0063 | storage/retrieval stack | High |
-| Reflection/curiosity/learning | expanded product vision | 0045 | 0066 | none | PROPOSED | DEFERRED | 0065 | adaptation metrics | Medium |
-| Governed self-improvement | expanded product vision | 0051 | 0067 | none | PROPOSED | DEFERRED | 0066 | approval authority model | Medium |
-| Model sovereignty + nodes | expanded product vision | 0011, 0047 | 0068 | Talvik foundations | CONTRACT DEFINED (partial) | TESTED (local runtime only) | post-M0 | transport + revocation details | Medium |
-| Ambient/voice/companions | companion drafts C001–C012 | none canonical | 0069 | none | PROPOSED | DEFERRED | post-M0 | toolkit/hardware selection | Medium |
-| Commercial identity isolation | expanded product vision | none | 0070 | none | PROPOSED | DEFERRED | 0063, 0065 | tenant topology | Medium |
-
+| Persistent identity | Founder Phase 2 | 0063, 0064 | Cognitive architecture | Proposed | Designed | Not tested | Guardian, memory governance | Identity spec | Storage and key custody |
+| Personality evolution | Founder Phase 2 | 0063, 0066 | Cognitive architecture | Proposed | Designed | Not tested | Identity continuity | Identity spec, cognitive overview | Continuity metrics |
+| Memory governance | Founder Phase 2 | 0065 | Cognitive architecture | Proposed | Contract defined | Not tested | Identity, policy | Cognitive overview | Storage/retrieval stack |
+| Reflection | Founder Phase 2 | 0066 | Cognitive architecture | Proposed | Designed | Not tested | Memory governance | Cognitive overview | Utility thresholds |
+| Curiosity | Founder Phase 2 | 0066 | Cognitive architecture | Proposed | Designed | Not tested | Guardian budgets | Cognitive overview | Scheduling defaults |
+| Proactive assistance | Founder Phase 2 | 0045, 0066 | Cognitive architecture | Proposed | Designed | Not tested | Notification policy | Cognitive overview | Suppression defaults |
+| Continuous learning domains | Founder Phase 2 | 0065, 0066 | Cognitive architecture | Proposed | Contract defined | Not tested | Improvement governance | Cognitive overview | Domain-specific evaluation policy |
+| Self-improvement | Founder Phase 2 | 0067 | Governance architecture | Proposed | Designed | Not tested | Independent evaluation | ADR-0067 | Approver role model |
+| Software self-updating | Founder Phase 2 | 0051, 0060, 0067 | Platform architecture | Proposed | Contract defined | Not tested | Package/update flow | ADR-0051/0060/0067 | Signed update process |
+| Self-healing | Founder Phase 2 | 0043, 0056 | Sentinel/recovery architecture | Proposed | Contract defined | Not tested | systemd boundaries | ADR-0043/0056 | Automated mutate recovery bounds |
+| Training governance | Founder Phase 2 | 0020 | Model lifecycle architecture | Proposed | Contract defined | Not tested | API/authz | ADR-0020 | Training backend qualification |
+| Inference routing | Founder Phase 2 | 0011, 0015, 0025 | Runtime architecture | Accepted/Amended | Source present | Integration tested (partial) | Model inventory, policy | ADR-0011/0015/0025 | Full quality/cost governance evidence |
+| Model sovereignty | Founder Phase 2 | 0068, 0072 | Model governance | Proposed | Designed | Not tested | Licensing/provenance controls | Sovereignty spec, ADR-0072 | Signature trust roots |
+| Distributed nodes | Founder Phase 2 | 0068, 0073 | Distributed architecture | Proposed | Designed | Not tested | Guardian leases | ADR-0073 | Transport and lease profile |
+| Specialist agents | Founder Phase 2 | 0040, 0073 | Orchestration architecture | Proposed | Designed | Not tested | Node identity/delegation | ADR-0040/0073 | Role catalog and supervision policy |
+| Guardian independence | Founder Phase 2 | 0071, 0058, 0057 | Security architecture | Proposed | Contract defined | Not tested | Executor integration | ADR-0071, ADR-0057/0058 | Execution-contract signing |
+| Sentinel responsibility | Founder Phase 2 | 0043, 0056 | Recovery architecture | Proposed | Contract defined | Not tested | Telemetry and verification | ADR-0043/0056 | Diagnostic model-assist bounds |
+| Native companion | Founder Phase 2 | 0069, 0074 | Interface architecture | Proposed | Designed | Not tested | User-service lifecycle | ADR-0074 | Toolkit qualification |
+| Voice subsystem | Founder Phase 2 | 0069, 0075 | Interface architecture | Proposed | Designed | Not tested | Observation-session controls | ADR-0075 | Wake-word policy |
+| Ambient sensing | Founder Phase 2 | 0069, 0076 | Ambient architecture | Proposed | Designed | Not tested | Guardian sensing leases | ADR-0076 | Multi-party consent policy |
+| Intelligent laboratory | Founder Phase 2 | 0078 | Deployment architecture | Proposed | Designed | Not tested | Stream A baseline | ADR-0078 | Delivered hardware matrix |
+| Intelligent workspace | Founder Phase 2 | 0077 | Integrations architecture | Proposed | Designed | Not tested | Authorization scopes | ADR-0077 | Context boundary policy |
+| Meeting companion | Founder Phase 2 | 0076 | Ambient architecture | Proposed | Designed | Not tested | Observation sessions | ADR-0076 | Consent/retention policy |
+| Avery compatibility | Founder Phase 2 | 0070, 0069 | Product architecture | Proposed | Designed | Not tested | Versioned interfaces | Product architecture docs | Compatibility test harness |
+| Physical companion | Founder Phase 2 | 0069, 0074 | Interface architecture | Deferred/Proposed | Not started | Not tested | Funding/hardware selection | ADR-0069/0074 | Hardware platform decision |
+| Smart home integration | Founder Phase 2 | 0077 | Integrations architecture | Deferred/Proposed | Not started | Not tested | Device trust/contracts | ADR-0077 | Protocol selection |
+| Robotics integration | Founder Phase 2 | 0077 | Integrations architecture | Deferred/Proposed | Not started | Not tested | Safety interlocks | ADR-0077 | Platform SDK selection |
+| Commercial isolation | Founder Phase 2 | 0070 | Commercial architecture | Proposed | Designed | Not tested | Identity and memory domains | ADR-0070 | Deployment topology |

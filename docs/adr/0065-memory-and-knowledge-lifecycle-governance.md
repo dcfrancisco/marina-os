@@ -29,6 +29,20 @@ Define governed memory classes (episodic, semantic, procedural, working,
 preferences, policy references, hypotheses, historical records) with per-entry
 provenance, authority, confidence, validity window, and retention controls.
 
+Learning-domain contract (cross-reference ADR-0066):
+
+- knowledge acquisition,
+- episodic accumulation,
+- semantic learning,
+- procedural learning,
+- user preference adaptation,
+- personality adaptation,
+- skill/tool/context/workflow/routing/resource/decision adaptation,
+- model adaptation/training linkage.
+
+Each domain must declare input authorization, validation path, promotion
+authority, and reversibility/rollback.
+
 ## Rationale
 
 Typed memory classes and metadata are required for safe retrieval and
@@ -38,6 +52,8 @@ decision-making.
 
 - Learned instructions cannot override policy governance.
 - Memory retrieval never grants action authority.
+- Learning outcomes cannot automatically modify permissions, trusted policies,
+  or software state.
 
 ## Security and privacy implications
 

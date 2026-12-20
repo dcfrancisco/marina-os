@@ -10,6 +10,10 @@
 Current Talvik implementation, test evidence and RC blockers are recorded in the [reports index](docs/reports/README.md). The [2026-11-01 status](docs/reports/TALVIK-STATUS-2026-11-01.md) distinguishes committed source from installed binaries and live IDE acceptance.
 The MarinaOS master architecture reconciliation and traceability set is tracked
 from [docs/reports/MARINAOS-MASTER-ADR-RECONCILIATION-2026-12-20.md](docs/reports/MARINAOS-MASTER-ADR-RECONCILIATION-2026-12-20.md).
+The Phase 2 architecture hardening pass is tracked in
+[docs/reports/MARINAOS-PHASE2-ADR-RECONCILIATION-2026-12-20.md](docs/reports/MARINAOS-PHASE2-ADR-RECONCILIATION-2026-12-20.md).
+Historical OID naming remains in source paths for compatibility; OIP and
+DeliveryOS/Delivery One are outside MarinaOS scope.
 
 OID is a Linux-first AI desktop/OS. The long-term product lets a user prompt
 the computer to inspect its state, make a plan, operate through bounded skills,

@@ -20,11 +20,20 @@ ADRs retain their recorded status; amended proposals still require review.
 - **Talvik:** optional independently installable inference runtime.
 - **Guardian:** independent governance/authorization boundary that must remain
   enforceable even when model services are unavailable.
+- **Sentinel:** logical responsibility for observation, anomaly detection and
+  verification evidence.
+- **Orchestrator:** logical responsibility for goals, planning, skill/task
+  coordination, and governed execution.
 - **Node agent:** authenticated managed-node component; not an independent
   Marina personality by default.
 
 These are architectural contracts. They do not claim implemented cognitive or
 distributed functionality in the current repository.
+
+Phase 2 amendments: Guardian contracts are now explicitly independent and
+executor-validated (ADR-0071). Model sovereignty and distributed-node concerns
+are split into ADR-0072 and ADR-0073. Companion/voice/ambient/workspace
+concerns are split under ADR-0074 through ADR-0077.
 
 ## Foundation responsibilities
 
