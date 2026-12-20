@@ -4,7 +4,7 @@ Qualification status and reviewed disposable-VM commands: [MarinaOS distribution
 
 Latest M0 implementation: [image assembly, UEFI/GPT and package ownership evidence](MARINAOS-IMAGE-IMPLEMENTATION-2026-11-09.md). Actual QEMU boot remains untested.
 
-Current MarinaOS priority and approval boundaries: [Linux foundation reconciliation](MARINAOS-LINUX-FOUNDATION-RECONCILIATION-2026-11-09.md), [master ADR reconciliation 2026-12-20](MARINAOS-MASTER-ADR-RECONCILIATION-2026-12-20.md), and ADR-0048/0049 withdrawal from active scope.
+Current MarinaOS priority and approval boundaries: [Linux foundation reconciliation](MARINAOS-LINUX-FOUNDATION-RECONCILIATION-2026-11-09.md), [master ADR reconciliation 2026-12-20](MARINAOS-MASTER-ADR-RECONCILIATION-2026-12-20.md), [Phase 2 ADR reconciliation 2026-12-20](MARINAOS-PHASE2-ADR-RECONCILIATION-2026-12-20.md), and ADR-0048/0049 withdrawal from active scope.
 
 The [ADR-0020 implementation traceability report](ADR-0020-IMPLEMENTATION-TRACEABILITY-2026-11-02.md)
 records the Phase 0 training/lifecycle gap audit and first WP-0082/WP-0083

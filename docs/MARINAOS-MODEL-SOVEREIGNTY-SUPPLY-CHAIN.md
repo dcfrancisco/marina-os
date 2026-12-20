@@ -1,35 +1,50 @@
-# MarinaOS model sovereignty and supply chain specification (proposed)
+# MarinaOS model sovereignty and supply-chain specification (proposed, Phase 2)
 
 ## Objectives
 
-- Keep MarinaOS useful when providers or connectivity fail.
-- Maintain lawful, integrity-verified model lifecycle controls.
-- Avoid mandatory dependency on one provider, model family, or accelerator.
+- Preserve local-first operation under provider outages.
+- Govern model artifacts with provenance, integrity, and license controls.
+- Maintain provider-neutral routing without mandatory commercial dependency.
 
-## Requirements
+## Domain boundary
 
-1. Model provenance metadata (source, version, license, checksums).
-2. Cryptographic integrity verification before load.
-3. Explicit license and redistribution-rights tracking.
-4. Local artifact retention policy for offline use.
-5. Provider-neutral model gateway contracts.
-6. Documented replacement/withdrawal procedures.
-7. Egress policy controls for optional remote inference.
+This specification covers model sovereignty and artifact governance only.
+Distributed node delegation is specified separately (ADR-0073).
 
-## Threats in scope
+## Core requirements
 
-- Malicious model artifacts.
-- Poisoned training/evaluation inputs.
-- Compromised dependency chain.
-- Unsafe serialization/import formats.
-- Provider withdrawal or terms changes.
+1. One authoritative model inventory and lineage history.
+2. Provenance metadata (source, version, acquisition path, signer, checksum).
+3. Integrity verification before import/load/promotion.
+4. License and redistribution-rights tracking.
+5. Artifact classification: open-source, open-weight, proprietary, unknown.
+6. Secure import/export flows with policy controls.
+7. Local retention policy for approved offline artifacts.
+8. Provider-withdrawal and model-deprecation workflow.
+9. Egress policy gate for optional remote inference.
 
-## Non-goals
+## Governance constraints
 
-- Circumventing legal or licensing controls.
-- Mandating one cloud provider for baseline operation.
+- Downloadable weights do not imply unrestricted redistribution rights.
+- No architecture mechanism may be designed to circumvent legal/regulatory controls.
+- Promotion requires independent authorization and evaluation evidence.
 
-## Related ADRs
+## Security considerations
 
-ADR-0011, ADR-0047, ADR-0062, ADR-0068.
+- malicious artifact ingestion,
+- poisoned evaluation/training data,
+- unsafe serialization/import formats,
+- compromised dependency chain,
+- silent remote fallback under local failure.
 
+## Lifecycle
+
+Acquire → Verify provenance/integrity/license → Register lineage →
+Evaluate compatibility/safety → Authorize promotion → Deploy →
+Monitor/deprecate/replace.
+
+## Dependencies and related ADRs
+
+- ADR-0068 (parent architecture record),
+- ADR-0072 (detailed decision record),
+- ADR-0011, ADR-0047, ADR-0071.

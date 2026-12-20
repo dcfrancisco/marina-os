@@ -3,7 +3,7 @@
 - Status: Proposed
 - Date: 2026-12-20
 - Owner: MarinaOS architecture
-- Scope: Qualification evidence and claim policy
+- Scope: Qualification evidence, claim policy, and status taxonomy boundaries
 - Related: ADR-0007, ADR-0047, ADR-0052, ADR-0054
 - Related work packages: WP-0088, WP-0089
 
@@ -25,13 +25,21 @@ misrepresented as boot, install, or hardware support evidence.
 
 ## Proposed decision
 
-Use explicit implementation and verification states:
+Architecture governance SHALL use four independent status dimensions. They must
+not be collapsed into a single maturity ladder.
 
-- CONCEPT, PROPOSED, CONTRACT DEFINED, SOURCE PRESENT, BUILT, TESTED,
-  VM QUALIFIED, HARDWARE QUALIFIED, RELEASED, DEFERRED, WITHDRAWN, SUPERSEDED.
+1. **ADR status** (decision governance)
+   - Proposed, Accepted, Rejected, Withdrawn, Superseded.
+2. **Implementation status** (build/product realization)
+   - Not started, Designed, Contract defined, Source present, Built,
+     Implemented, Deferred.
+3. **Verification status** (test/qualification evidence)
+   - Not tested, Unit tested, Integration tested, Container tested,
+     VM qualified, Hardware qualified, Failed, Blocked.
+4. **Release status** (distribution/disposition)
+   - Unreleased, Experimental, Release candidate, Released, Deprecated, Retired.
 
-Claims must cite the highest achieved evidence class and must not imply higher
-classes without recorded proof.
+Claims SHALL cite the relevant status per dimension and evidence source.
 
 ## Rationale
 
@@ -39,8 +47,11 @@ Truthful evidence boundaries prevent unsafe deployment assumptions.
 
 ## Architectural boundaries
 
-- Qualification status is independent from ADR acceptance status.
-- Talvik optional-service qualification does not imply OS foundation quality.
+- An accepted ADR may have no implementation.
+- A built component may have failed verification.
+- A tested component may remain unreleased.
+- Withdrawn/superseded ADR status is not an implementation maturity label.
+- Talvik optional-service qualification does not imply Linux foundation release readiness.
 
 ## Security and privacy implications
 
@@ -57,8 +68,9 @@ Requires ongoing evidence collection discipline and reporting maintenance.
 
 ## Failure modes
 
-- Documentation drift where status labels outpace evidence.
-- Overgeneralized claims from container-only tests.
+- Documentation drift where one dimension is reported as another.
+- Overgeneralized claims from container-only or source-only evidence.
+- Using ADR acceptance to imply release readiness.
 
 ## Dependencies
 
@@ -66,8 +78,10 @@ Release process discipline and WP-0088/0089 evidence artifacts.
 
 ## Testable acceptance criteria
 
-1. Release docs and matrices map each claim to evidence class and artifact.
-2. No hardware-qualified claim appears without hardware-run evidence.
+1. Release docs and matrices report all four dimensions separately.
+2. No hardware-qualified claim appears without hardware-run evidence artifacts.
+3. No accepted ADR is described as implemented without implementation evidence.
+4. No implementation status is described as released without release evidence.
 
 ## Required implementation evidence
 

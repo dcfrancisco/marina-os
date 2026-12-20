@@ -1,255 +1,242 @@
-# MarinaOS consolidated architecture model (2026-12-20)
+# MarinaOS consolidated architecture model (Phase 2, 2026-12-20)
 
-This document reconciles current Linux-foundation priorities with the expanded
-Marina cognitive architecture vision. It is an architecture contract, not an
-implementation claim.
+This document defines the authoritative architecture baseline after Phase 2
+reconciliation. It is an architecture contract, not implementation evidence.
+All new or materially revised decisions remain **Proposed** pending founder review.
 
-## Layered logical model
+## Authoritative logical subjects
 
-1. **Human interfaces:** CLI, desktop companion, voice, ambient interfaces,
-   future physical companion.
-2. **Marina cognitive plane:** identity, personality, context, memory,
-   reflection, curiosity, learning.
-3. **Planning and orchestration:** goals, intent, planning, skills, delegation,
-   task lifecycle.
-4. **Intelligence execution:** model gateway, Talvik, optional external
-   adapters, model evaluation and training integration.
-5. **Governance (cross-cutting):** Guardian policy, authorization, approval,
-   verification, audit, independent enforcement.
-6. **Distributed control:** node agents, device adapters, scheduling, node
-   state coordination.
-7. **Operating environment:** Linux, systemd, packages, storage, network,
-   hardware, recovery.
+- **MarinaOS:** independently installable Linux operating system and deployment environment.
+- **Marina:** one persistent logical intelligence (proposed).
+- **Talvik:** independent inference runtime.
+- **Guardian:** independent authority for authorization and policy enforcement.
+- **Sentinel:** logical responsibility for observation, anomaly detection, and evidence.
+- **Orchestrator:** logical responsibility for goals/plans/skills/tasks/verification/recovery.
+- **Node agents:** authenticated managed-system execution and observation components.
+- **Avery:** independent Beyond Chat reference implementation; optional compatibility source.
 
-## System context diagram
+These are logical responsibilities, not a requirement to create one service per name.
+
+## Layered model and boundaries
+
+1. Human interfaces (CLI, companion, voice, ambient, future physical).
+2. Marina cognitive plane (identity, memory, reflection, personality).
+3. Orchestrator + Sentinel (planning, execution coordination, verification, evidence).
+4. Intelligence execution (Talvik local-first, optional remote providers).
+5. Distributed nodes and specialist agents (bounded delegation).
+6. Linux operating environment and native package/service controls.
+7. Guardian authority as cross-cutting enforcement.
+
+## Flow semantics (legend)
+
+- **Control flow:** intended task/operation direction.
+- **Authorization flow:** grants/approvals/constraints and revocation.
+- **Execution flow:** concrete effectful operation requests.
+- **Data flow:** inputs/outputs/observations.
+- **Telemetry flow:** health/status/evidence emissions.
+- **Verification flow:** independent outcome checks.
+
+No diagram in this document implies model-generated text is executable authority.
+
+## System context with explicit Guardian boundaries
 
 ```mermaid
 flowchart LR
-    Human[Human operators] --> Interfaces[CLI/Desktop/Voice/Ambient]
-    Interfaces --> Marina[Marina logical intelligence]
-    Marina --> Orchestration[Planning and orchestration]
-    Orchestration --> Gateway[Model gateway]
-    Gateway --> Talvik[Talvik runtime]
-    Gateway --> Remote[Optional remote inference]
-    Orchestration --> Capabilities[Capabilities and skills]
-    Capabilities --> Linux[Linux operating environment]
-    Guardian[Guardian governance] -.policy + authorization.-> Interfaces
-    Guardian -.policy + authorization.-> Orchestration
-    Guardian -.policy + authorization.-> Capabilities
-    Guardian -.egress + model policy.-> Gateway
+    Human[Human operator] --> IF[Interfaces]
+    IF --> Marina[Marina cognitive core]
+    Marina --> Orch[Orchestrator]
+    Orch --> Talvik[Talvik local runtime]
+    Orch --> Remote[Optional remote inference]
+    Orch --> Exec[Capability executors]
+    Exec --> Linux[Linux / managed systems]
+    Linux --> Sentinel[Sentinel verification + evidence]
+    Sentinel --> Human
+
+    Guardian[Guardian authority] -. authorization .-> IF
+    Guardian -. authorization .-> Marina
+    Guardian -. authorization .-> Orch
+    Guardian -. authorization .-> Exec
+    Guardian -. egress policy .-> Remote
+    Guardian -. sensing policy .-> IF
 ```
 
-## Logical component architecture
+## Governed operation path (required contract)
+
+```mermaid
+flowchart LR
+    C[Marina cognitive core] --> P[Typed operation proposal]
+    P --> G[Guardian policy and authorization evaluation]
+    G --> A[Approved execution contract]
+    A --> E[Independently validating executor]
+    E --> T[OS service or managed device]
+    T --> V[Independent verification]
+    V --> R[Evidence and audit record]
+```
+
+## Trust and authority boundaries
 
 ```mermaid
 flowchart TB
-    subgraph L1[Layer 1 - Interfaces]
-      CLI[CLI]
-      Desktop[Desktop companion]
-      Voice[Voice service]
-      Ambient[Ambient interfaces]
-      Physical[Future physical companion]
-    end
-    subgraph L2[Layer 2 - Cognitive plane]
-      Identity[Identity store]
-      Context[Context assembly]
-      Memory[Memory system]
-      Reflection[Reflection + curiosity]
-      Personality[Personality + commitments]
-    end
-    subgraph L3[Layer 3 - Orchestration]
-      Goals[Goals and tasks]
-      Planner[Planner]
-      Skills[Skill/capability registry]
-      Coordinator[Execution coordinator]
-    end
-    subgraph L4[Layer 4 - Intelligence execution]
-      Gateway[Model gateway]
-      Talvik[Talvik runtime]
-      Providers[Optional external providers]
-      Training[Training/evaluation subsystem]
-    end
-    subgraph L6[Layer 6 - Distributed]
-      NodeMgr[Node control]
-      Agents[Node agents]
-    end
-    subgraph L7[Layer 7 - Operating environment]
-      Linux[Linux + systemd + packages]
-      HW[Hardware + devices]
-      Recovery[Recovery paths]
-    end
-    Guardian[Layer 5 - Guardian]
-    L1 --> L2 --> L3 --> L4
-    L3 --> L6 --> L7
-    L3 --> L7
-    Guardian -.cross-cutting enforcement.-> L1
-    Guardian -.cross-cutting enforcement.-> L2
-    Guardian -.cross-cutting enforcement.-> L3
-    Guardian -.cross-cutting enforcement.-> L4
-    Guardian -.cross-cutting enforcement.-> L6
-    Guardian -.cross-cutting enforcement.-> L7
+    M[Model output\nuntrusted data]
+    O[Orchestrator]
+    G[Guardian]
+    X[Executor]
+    S[Sentinel verification]
+    L[Linux authority boundary]
+
+    M --> O
+    O --> G
+    G --> X
+    X --> L
+    X --> S
+    S --> O
+    M -. cannot grant authority .-> X
 ```
 
-## Deployment architecture
+## Distributed execution with node-local authorization
 
 ```mermaid
 flowchart LR
-    subgraph PrimaryHost[Primary MarinaOS host]
-      IF[CLI/Desktop/Voice]
-      Core[Marina cognitive + orchestration]
-      Gov[Guardian policy + evidence]
-      OS[Linux services]
-      TalvikLocal[Talvik optional local runtime]
-      IF --> Core --> Gov
-      Core --> OS
-      Core --> TalvikLocal
-    end
-    subgraph NodeA[Managed node A]
-      AgentA[Node agent]
-      OSA[Local OS]
-    end
-    subgraph NodeB[Managed node B]
-      AgentB[Node agent]
-      OSB[Local OS]
-    end
-    Core <--> AgentA
-    Core <--> AgentB
-    AgentA --> OSA
-    AgentB --> OSB
-    Core --> TalvikRemote[Optional remote inference]
+    Core[Marina + Orchestrator] -->|delegation proposal| Guard[Guardian]
+    Guard -->|leased delegation contract| NodeA[Node agent A]
+    Guard -->|leased delegation contract| NodeB[Node agent B]
+    NodeA -->|local authz recheck| ExecA[Node-local executor A]
+    NodeB -->|local authz recheck| ExecB[Node-local executor B]
+    ExecA --> HostA[Managed host A]
+    ExecB --> HostB[Managed host B]
+    NodeA -->|telemetry| Core
+    NodeB -->|telemetry| Core
 ```
 
-## Trust boundaries
+## Remote inference with separate egress-policy boundary
 
 ```mermaid
 flowchart LR
-    User[Authenticated user]
-    Model[Model output\nuntrusted]
-    Orchestrator[Orchestration]
-    Executor[Capability executor]
-    Guardian[Guardian policy]
-    Linux[Linux privilege boundary]
-    User --> Orchestrator
-    Model --> Orchestrator
-    Orchestrator --> Guardian
-    Guardian --> Executor
-    Executor --> Linux
-    Model -.cannot grant privilege.-> Executor
+    Request[Inference request] --> Route[Routing decision]
+    Route --> Local[Talvik local model]
+    Route --> EgressGate[Guardian egress policy gate]
+    EgressGate --> RemoteProvider[Remote provider adapter]
+    RemoteProvider --> Result[Inference result]
+    Local --> Result
+    Result --> Audit[Route provenance + audit]
 ```
 
-## Intent execution lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> Observed
-    Observed --> Planned
-    Planned --> Authorized
-    Authorized --> AwaitingApproval
-    AwaitingApproval --> Executing
-    Authorized --> Executing
-    Executing --> Verifying
-    Verifying --> Completed
-    Verifying --> RollbackRequired
-    RollbackRequired --> RolledBack
-    RollbackRequired --> Escalated
-    Completed --> [*]
-    RolledBack --> [*]
-    Escalated --> [*]
-```
-
-## Cognitive learning lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> Observe
-    Observe --> Classify
-    Classify --> Hypothesize
-    Hypothesize --> Evaluate
-    Evaluate --> Accepted
-    Evaluate --> Rejected
-    Accepted --> Integrate
-    Integrate --> Monitor
-    Monitor --> Observe
-    Rejected --> Observe
-```
-
-## Governed self-improvement lifecycle
+## Ambient sensing and revocation path
 
 ```mermaid
 flowchart LR
-    Detect[Detect limitation] --> Hypothesis[Form hypothesis]
-    Hypothesis --> Proposal[Create improvement proposal]
-    Proposal --> Candidate[Build immutable candidate]
-    Candidate --> Eval[Evaluate vs baseline]
-    Eval --> Review[Independent review]
-    Review -->|Approved| Deploy[Staged deploy]
-    Review -->|Rejected| Archive[Archive as rejected]
-    Deploy --> Monitor[Monitor + verify]
-    Monitor -->|Regressions| Rollback[Rollback]
+    Need[Observation need] --> Auth[Guardian sensing authorization]
+    Auth --> Lease[Revocable sensing lease]
+    Lease --> Capture[Hardware capture activation]
+    Capture --> Process[Interpretation]
+    Process --> Store[Retention policy]
+    Lease --> Revoke[Manual or policy revocation]
+    Revoke --> Stop[Immediate capture stop]
 ```
 
-## Model promotion lifecycle
+## Robotics / physical actuation safety boundaries
 
 ```mermaid
 flowchart LR
-    Dataset[Registered dataset] --> Train[Training/fine-tuning run]
-    Train --> Candidate[Candidate model/adapter]
-    Candidate --> Eval[Evaluation + safety checks]
-    Eval --> Governance[Promotion authorization]
-    Governance -->|Approved| Registry[Promoted model registry]
-    Governance -->|Rejected| Hold[Hold candidate]
-    Registry --> Runtime[Talvik/model gateway availability]
+    Task[Authorized robot task request] --> Guard[Guardian actuation policy]
+    Guard --> Envelope[Typed movement/action envelope]
+    Envelope --> Adapter[Robot adapter]
+    Adapter --> Interlock[Independent physical safety interlock]
+    Interlock --> Robot[Robot actuators]
+    Robot --> Telemetry[Robot telemetry + safety events]
+    Telemetry --> Verify[Independent verification and audit]
 ```
 
-## Identity backup and restore lifecycle
+## Identity continuity lifecycle
 
 ```mermaid
 flowchart LR
-    Active[Active identity state] --> Export[Signed+encrypted export]
-    Export --> Backup[Backup storage]
+    Active[Active identity state] --> Backup[Signed + encrypted backup]
     Backup --> Restore[Restore request]
-    Restore --> Verify[Integrity + signature + schema checks]
+    Restore --> Verify[Integrity + schema verification]
     Verify --> Quarantine[Restore quarantine]
-    Quarantine --> Reauth[Reauthorize capabilities]
-    Reauth --> Resume[Resume active identity]
+    Quarantine --> Reauth[Reauthorize grants and delegates]
+    Reauth --> Resume[Resumed identity]
 ```
 
-## Distributed node enrollment lifecycle
+## Continuous learning lifecycle
 
 ```mermaid
 flowchart LR
-    Discover[Node discovery] --> Register[Enrollment request]
-    Register --> Attest[Identity + policy attestation]
-    Attest --> Approve[Guardian approval]
-    Approve --> Provision[Credential provisioning]
-    Provision --> Active[Active managed node]
-    Active --> Rotate[Credential rotation]
-    Active --> Revoke[Revocation/retirement]
+    Obs[Observed event] --> Classify[Classify learning domain]
+    Classify --> Candidate[Candidate change]
+    Candidate --> Evaluate[Independent evaluation]
+    Evaluate -->|approved| Promote[Authorized promotion]
+    Evaluate -->|rejected| Reject[Reject + rationale]
+    Promote --> Monitor[Post-promotion monitoring]
+    Reject --> Monitor
 ```
 
-## Ambient sensing lifecycle
+## Governed self-evolution lifecycle
 
 ```mermaid
 flowchart LR
-    Request[Purpose-bound sensing request] --> Consent[User consent]
-    Consent --> Session[Session start with visible indicator]
-    Session --> Capture[Bounded capture]
-    Capture --> Interpret[Interpretation]
-    Interpret --> Retain[Retention policy]
-    Session --> Stop[Manual stop/revoke]
-    Stop --> Delete[Delete/minimize according to policy]
+    Detect[Detect improvement opportunity] --> Hypothesis[Improvement hypothesis]
+    Hypothesis --> Baseline[Baseline and impact analysis]
+    Baseline --> Build[Immutable candidate artifact]
+    Build --> Eval[Independent security + regression evaluation]
+    Eval --> Auth[Independent deployment authorization]
+    Auth --> Stage[Staged deployment]
+    Stage --> Observe[Post-deployment monitoring]
+    Observe --> Rollback[Rollback on explicit trigger]
 ```
 
 ## Degraded operation and recovery lifecycle
 
 ```mermaid
 flowchart LR
-    Healthy[Healthy operation] --> Fault[Detect fault]
-    Fault --> Diagnose[Diagnose]
+    Healthy[Healthy operation] --> Fault[Observe fault]
+    Fault --> Diagnose[Diagnose condition]
     Diagnose --> Plan[Recovery plan]
-    Plan --> Authorize[Authorize recovery action]
-    Authorize --> Recover[Execute recovery]
-    Recover --> Verify[Verify outcome]
-    Verify -->|Success| Healthy
-    Verify -->|Failure| Escalate[Escalate with evidence]
+    Plan --> Auth[Recovery authorization]
+    Auth --> Execute[Execute recovery]
+    Execute --> Verify[Verify outcome]
+    Verify -->|success| Healthy
+    Verify -->|failure| Escalate[Escalate with evidence]
 ```
+
+## Candidate intelligent laboratory deployment (proposed)
+
+```mermaid
+flowchart TB
+    subgraph ControlPlane[Primary control segment]
+      MarinaHost[Primary Marina identity host]
+      GuardianHost[Guardian and evidence services]
+      Storage[Artifact + backup storage]
+    end
+    subgraph NodeSegment[Managed node segment]
+      DevNodes[Development nodes]
+      ManagedLinux[Managed Linux nodes]
+      InferenceNodes[Inference candidate nodes]
+      TrainingNodes[Training candidate nodes]
+    end
+    subgraph TestSegment[Isolated qualification segment]
+      TestVMs[VM/isolated test environments]
+    end
+
+    MarinaHost <--> GuardianHost
+    MarinaHost <--> DevNodes
+    MarinaHost <--> ManagedLinux
+    MarinaHost <--> InferenceNodes
+    MarinaHost <--> TrainingNodes
+    GuardianHost <--> Storage
+    DevNodes <--> TestVMs
+```
+
+All node roles/capacities above are candidate assignments pending qualification.
+
+## Non-negotiable safety contracts
+
+1. Model output is never direct execution authority.
+2. Executors must independently validate authorization before effectful action.
+3. Authorization is bound to principal, operation, parameters, target, and time window.
+4. Expired/revoked/stale/incomplete authorization fails closed.
+5. Optional remote inference is separately gated by egress policy.
+6. Sensor capture requires explicit authorization and revocable leases.
+7. Physical actuation requires independent safety interlocks.
+8. Linux foundation operation remains possible when optional cognitive services are unavailable.

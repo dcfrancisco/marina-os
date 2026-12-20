@@ -14,6 +14,8 @@ additional skills remain backlog work while the desktop foundation stabilizes.
 
 For MarinaOS dual-stream sequencing (Linux foundation plus optional cognitive
 architecture), see [docs/MARINAOS-ROADMAP-AND-QUALIFICATION.md](docs/MARINAOS-ROADMAP-AND-QUALIFICATION.md).
+The qualification matrix now preserves explicit acceptance evidence requirements
+per milestone and keeps Stream B optional and non-blocking for Stream A.
 
 ## Completed foundations
 

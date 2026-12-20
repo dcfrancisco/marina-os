@@ -27,6 +27,11 @@ those shared platform capabilities rather than implementing separate network,
 authorization, cancellation, or resource-management mechanisms. ADR-0021 and
 WP-0077 therefore precede this lifecycle implementation.
 
+Terminology clarification (Phase 2): this ADR governs **model/runtime training
+infrastructure** and does not define the persistent cognitive identity
+architecture. Persistent identity, personality continuity, and memory governance
+are owned by ADR-0063/0064/0065 and remain separate from Talvik training flows.
+
 ## Decision
 
 Marina SHALL gain a governed Training and Model Lifecycle Subsystem. It SHALL
