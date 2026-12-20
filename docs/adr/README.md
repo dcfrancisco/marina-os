@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Current MarinaOS priority and approval boundaries: [Linux foundation reconciliation](../reports/MARINAOS-LINUX-FOUNDATION-RECONCILIATION-2026-11-09.md). ADR-0053–0062 and WP-0112–0124 are absent from the reviewed source; no replacement IDs have been allocated. ADR-0048/0049 are withdrawn from project scope.
+Current MarinaOS priority and approval boundaries: [Linux foundation reconciliation](../reports/MARINAOS-LINUX-FOUNDATION-RECONCILIATION-2026-11-09.md). ADR-0048/0049 are withdrawn from project scope.
 
 ADRs capture decisions that materially affect the project’s architecture, security model, public extension points, or operational behavior.
 
@@ -55,3 +55,21 @@ ADRs capture decisions that materially affect the project’s architecture, secu
 - [ADR-0050 — Ubuntu-Based Distribution and Image Strategy](0050-ubuntu-distribution-and-image-strategy.md)
 - [ADR-0051 — Software Updates, Rollback, and Recovery](0051-software-updates-rollback-and-recovery.md)
 - [ADR-0052 — Installation, Packaging, and Release Qualification](0052-installation-packaging-and-release-qualification.md)
+- [ADR-0053 — Linux Distribution Product Boundary](0053-linux-distribution-product-boundary.md)
+- [ADR-0054 — Ubuntu LTS Baseline and Supported Architectures](0054-ubuntu-lts-baseline-and-supported-architectures.md)
+- [ADR-0055 — Layered Native Package Composition](0055-layered-native-package-composition.md)
+- [ADR-0056 — Boot Readiness and Degraded Operation](0056-boot-readiness-and-degraded-operation.md)
+- [ADR-0057 — OS Service IPC and Capability Interfaces](0057-os-service-ipc-and-capability-interfaces.md)
+- [ADR-0058 — Linux Security and Privilege Architecture](0058-linux-security-and-privilege-architecture.md)
+- [ADR-0059 — Ubuntu Image and Installer Pipeline](0059-ubuntu-image-and-installer-pipeline.md)
+- [ADR-0060 — Upgrade, State Migration, Rollback, and Recovery](0060-upgrade-state-migration-rollback-and-recovery.md)
+- [ADR-0061 — Hardware Qualification and Truthful Claims](0061-hardware-qualification-and-truthful-claims.md)
+- [ADR-0062 — Deferred AI and Model Integration Boundary](0062-deferred-ai-and-model-integration-boundary.md)
+- [ADR-0063 — Persistent Cognitive Identity Architecture](0063-persistent-cognitive-identity-architecture.md)
+- [ADR-0064 — Identity Continuity, Backup, and Restore](0064-identity-continuity-backup-and-restore.md)
+- [ADR-0065 — Memory and Knowledge Lifecycle Governance](0065-memory-and-knowledge-lifecycle-governance.md)
+- [ADR-0066 — Reflection, Curiosity, Learning, and Proactive Intelligence](0066-reflection-curiosity-learning-and-proactive-intelligence.md)
+- [ADR-0067 — Governed Self-Improvement and Software Self-Updating](0067-governed-self-improvement-and-software-self-updating.md)
+- [ADR-0068 — Model Sovereignty and Distributed Node Architecture](0068-model-sovereignty-and-distributed-node-architecture.md)
+- [ADR-0069 — Ambient, Voice, Desktop, and Physical Companion Interfaces](0069-ambient-voice-desktop-and-physical-companion-interfaces.md)
+- [ADR-0070 — Commercial Isolation and Deployment Boundaries](0070-commercial-isolation-and-deployment-boundaries.md)

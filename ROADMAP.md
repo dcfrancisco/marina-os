@@ -12,6 +12,9 @@ execute, verify, inspect, and safely recover one governed operation from the
 OID terminal. That proof is complete in `v0.1.0-alpha.1`. New architecture and
 additional skills remain backlog work while the desktop foundation stabilizes.
 
+For MarinaOS dual-stream sequencing (Linux foundation plus optional cognitive
+architecture), see [docs/MARINAOS-ROADMAP-AND-QUALIFICATION.md](docs/MARINAOS-ROADMAP-AND-QUALIFICATION.md).
+
 ## Completed foundations
 
 - Rust workspace and bounded crate architecture.
