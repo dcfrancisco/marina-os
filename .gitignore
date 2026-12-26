@@ -27,6 +27,8 @@ marina.sock
 *.sock
 tokens
 *.registry
+*.machine-profile.json
+*.machine-profile.json.*.tmp
 runtime-state/
 state/
 logs/
