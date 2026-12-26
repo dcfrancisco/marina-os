@@ -35,6 +35,22 @@ Each milestone acceptance record must include:
 | A4 | Upgrade/state migration/rollback/recovery | Not qualified | Interrupted update and rollback drills required |
 | A5 | Release governance and truthful claims | Not qualified | Signing/provenance/hardware claim discipline required |
 
+### Historical M0 acceptance crosswalk
+
+The roadmap at `78a33bf57898aa3a353da294d205a65d5f19a2f9` is available
+locally. The original M0 criteria below remain required in a single acceptance
+record. The A0–A5 milestones supply evidence for that decision. M0 remains
+unaccepted.
+
+| Historical criterion | Stream A evidence owner | Outstanding evidence |
+| --- | --- | --- |
+| Correct staging and preserve Debian history while migrating to Ubuntu 24.04 amd64 | A0, A2 · WP-0088 | Recorded staging fixtures pass; qualify assembly of the corrected release image. |
+| Single package and boot-unit ownership, package migration and retained state | A1, A4 · WP-0089 | Retain container and ownership results; verify migration and service composition on the installed system. |
+| Pinned image inputs, build and package provenance, final artifact hashes | A2, A5 · WP-0088 and ADR-0052 | Record these for the final image and installer. |
+| Firmware-specific offline disposable-VM installation and boot, authenticated administration, ordinary login and diagnostics with Talvik absent | A2, A3 · WP-0088, ADR-0050/0052 | The first image reached authenticated login and failed systemd readiness. Qualify installation separately from booting a prebuilt disk, then complete the offline lifecycle. |
+| Service recovery, interrupted-update recovery, reboot and state retention with OS principal authorization | A3, A4 · WP-0088/0089, ADR-0042/0043/0051 | Run the service restart and update recovery drills, verify authorization and retained state across reboot. |
+| Verified release artifacts, signing, checksums, supported hardware and firmware, installation and recovery instructions, and recorded limitations | A5 · ADR-0052 | Tie evidence to the qualifying commit and artifact identities before acceptance and an annotated milestone tag. |
+
 ## Stream B — optional cognitive architecture milestones (proposed)
 
 | Milestone | Scope | Status |
@@ -80,10 +96,3 @@ Every Stream B milestone report must include:
 1. Existing milestone tags are immutable and must not be moved or reused.
 2. Historical milestone meanings remain valid and documented.
 3. New tags must reference explicit qualification reports and checksums.
-
-## Commit reference limitation
-
-The requested historical commit `78a33bf57898aa3a353da294d205a65d5f19a2f9`
-was not present in the local repository object graph during this reconciliation.
-Its exact document content could not be re-read locally and is therefore
-captured as a verification limitation in the Phase 2 report.
