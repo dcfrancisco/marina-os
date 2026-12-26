@@ -84,6 +84,27 @@ pub struct PlacementCandidate {
     pub reason: String,
 }
 
+/// Bounded model metadata and advisory CPU context capacity for a load.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelPlacementEvidence {
+    /// Reported architecture from the artifact header.
+    pub architecture: Option<String>,
+    /// Reported quantization from the artifact header.
+    pub quantization: Option<&'static str>,
+    /// Dense or expert architecture evidence, when explicitly available.
+    pub experts: Option<oid_model_runner::ExpertInfo>,
+    /// Context ceiling declared by the model.
+    pub declared_context_tokens: Option<u32>,
+    /// Scoped attention KV payload estimate, when supported.
+    pub kv_bytes_per_token: Option<u64>,
+    /// Registered weight estimate used for admission.
+    pub estimated_weight_bytes: u64,
+    /// Context used by the existing load preflight.
+    pub load_preflight_context_tokens: u32,
+    /// Advisory host-only token budget; never applied to a request.
+    pub estimated_cpu_context_token_budget: Option<u32>,
+}
+
 /// Read-only placement plan from one hardware and accounting snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlacementRecommendation {
@@ -93,6 +114,8 @@ pub struct PlacementRecommendation {
     pub recommended: Option<&'static str>,
     /// Whether resource-driven CPU fallback is enabled for future loads.
     pub adaptive_fallback_enabled: bool,
+    /// Model evidence, when available for this plan.
+    pub model: Option<ModelPlacementEvidence>,
 }
 
 /// Deterministic service data used by clients such as the Phase 2 console.

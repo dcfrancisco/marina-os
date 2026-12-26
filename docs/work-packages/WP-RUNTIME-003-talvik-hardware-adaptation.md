@@ -54,6 +54,22 @@ offline, including temporary-directory profile replacement, missing CUDA
 runtime evidence and discrete/shared-device fixtures. Strict scoped Clippy,
 formatting and diff checks passed. No daemon was started to verify persistence.
 
+## Model-aware placement evidence
+
+The existing placement route now reads one bounded model header for
+architecture, quantization, expert metadata, layer count, declared context
+and scoped KV estimation. Explicitly unknown expert, context and quantization
+facts remain unknown. From the same admission inputs it derives a conservative
+CPU context budget rounded to the native reservation unit. This is advice,
+with no change to quality, explicit context requests, batch configuration or
+movement of resident models.
+
+Three placement fixtures and one placement response fixture passed offline.
+They cover constrained context headroom, allocation-unit rounding, unknown
+model limits, deterministic route candidates, and policy-gated CPU fallback.
+Strict scoped Clippy and formatting passed. Native and target validation are
+open.
+
 ## Qualification boundaries
 
 Use offline discovery, accounting, configuration and policy fixtures on the

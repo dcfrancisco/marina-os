@@ -93,6 +93,15 @@ means required evidence is unavailable. A recommendation neither loads a
 model nor evicts one. Already-resident models keep their placement and appear
 in `/api/ps`.
 
+Its additive `model` section reports bounded GGUF header evidence, the
+registered weight estimate, the current preflight context, and a conservative
+CPU-only context budget. The advisory budget accounts for effective RAM
+headroom, configured ceilings, existing reservations, model load peak and
+estimated KV padding. Missing model context or a supported KV estimate yields
+`null`. A zero budget means the available headroom cannot cover one padded
+allocation unit. Client and native limits can be stricter. The value does not
+change a request or establish accelerator memory fit.
+
 `TALVIK_ADAPTIVE_PLACEMENT=1` enables a CPU alternative when a permitted
 GPU request fails retryable memory admission and host admission passes.
 Talvik still honors required GPU, explicit layer limits, pinning, the resident

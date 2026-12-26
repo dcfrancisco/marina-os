@@ -708,7 +708,22 @@ fn placement_recommendation_json(plan: oid_runtime::api::PlacementRecommendation
     json!({
         "candidates": candidates,
         "recommended": plan.recommended,
-        "adaptive_fallback_enabled": plan.adaptive_fallback_enabled
+        "adaptive_fallback_enabled": plan.adaptive_fallback_enabled,
+        "model": plan.model.map(|model| json!({
+            "architecture": model.architecture,
+            "quantization": model.quantization,
+            "experts": model.experts.map(|experts| json!({
+                "kind": experts.kind,
+                "expert_count": experts.expert_count,
+                "experts_per_token": experts.experts_per_token,
+                "explanation": experts.explanation
+            })),
+            "declared_context_tokens": model.declared_context_tokens,
+            "kv_bytes_per_token": model.kv_bytes_per_token,
+            "estimated_weight_bytes": model.estimated_weight_bytes,
+            "load_preflight_context_tokens": model.load_preflight_context_tokens,
+            "estimated_cpu_context_token_budget": model.estimated_cpu_context_token_budget
+        }))
     })
 }
 
@@ -4719,10 +4734,12 @@ mod tests {
                 }],
                 recommended: None,
                 adaptive_fallback_enabled: false,
+                model: None,
             });
         assert_eq!(response["candidates"][0]["mode"], "hybrid");
         assert!(response["candidates"][0]["admissible"].is_null());
         assert!(response["recommended"].is_null());
+        assert!(response["model"].is_null());
         assert_eq!(response["adaptive_fallback_enabled"], false);
     }
 

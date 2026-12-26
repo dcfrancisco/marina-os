@@ -766,6 +766,44 @@ struct PlacementEvaluation<'a> {
 }
 
 impl PlacementEvaluation<'_> {
+    fn resident_host_bound(&self) -> u64 {
+        self.accounting
+            .resident_weight_bytes
+            .saturating_add(self.accounting.retained_context_bytes)
+            .saturating_add(self.accounting.active_context_bytes)
+            .saturating_add(self.accounting.active_load_bytes)
+    }
+
+    fn host_in_flight(&self) -> u64 {
+        self.accounting
+            .active_load_bytes
+            .saturating_add(self.accounting.active_context_bytes)
+    }
+
+    fn cpu_context_budget(&self, kv_rate: Option<u64>, declared: Option<u32>) -> Option<u32> {
+        let rate = kv_rate?.max(KV_BYTES_PER_CONTEXT_TOKEN);
+        let declared = declared?;
+        let available = self
+            .hardware
+            .admission_available_bytes()?
+            .saturating_sub(self.host_in_flight());
+        let budget = self.policy.memory_budget_bytes.map_or(u64::MAX, |ceiling| {
+            ceiling.saturating_sub(self.resident_host_bound())
+        });
+        let remaining = available
+            .min(budget)
+            .saturating_sub(peak_model_footprint(
+                self.model_bytes,
+                self.policy.load_peak_percent,
+            ))
+            .saturating_sub(self.policy.safety_margin_bytes)
+            .saturating_sub(self.policy.runtime_overhead_bytes);
+        // Match native context padding in the reservation. Round down to a
+        // whole allocation unit before clamping to the declared token limit.
+        let tokens = (remaining / rate / 256) * 256;
+        Some(u32::try_from(tokens.min(u64::from(declared))).unwrap_or(declared))
+    }
+
     fn gpu_weight_envelope(&self) -> u64 {
         if self.policy.adaptive_placement {
             // Without per-layer placement evidence, reserve a full context and
@@ -783,20 +821,10 @@ impl PlacementEvaluation<'_> {
     fn host_load_check(&self) -> Result<(), RuntimeError> {
         let reservation = peak_model_footprint(self.model_bytes, self.policy.load_peak_percent)
             .saturating_add(self.context_bytes);
-        let existing = self
-            .accounting
-            .resident_weight_bytes
-            .saturating_add(self.accounting.retained_context_bytes)
-            .saturating_add(self.accounting.active_context_bytes)
-            .saturating_add(self.accounting.active_load_bytes);
-        let in_flight = self
-            .accounting
-            .active_load_bytes
-            .saturating_add(self.accounting.active_context_bytes);
         check_host_limits(
             self.hardware.admission_available_bytes(),
-            existing,
-            reservation.saturating_add(in_flight),
+            self.resident_host_bound(),
+            reservation.saturating_add(self.host_in_flight()),
             reservation,
             self.policy,
         )
@@ -947,6 +975,7 @@ impl PlacementEvaluation<'_> {
             candidates: vec![configured_result, cpu, maximum_gpu, hybrid],
             recommended,
             adaptive_fallback_enabled: self.policy.adaptive_placement,
+            model: None,
         }
     }
 }
@@ -1861,8 +1890,9 @@ impl RuntimeService for MarinaRuntime {
             RuntimeError::ModelLifecycle("resource accounting unavailable".to_owned())
         })?;
         let path = std::path::Path::new(&model.location);
-        let layers = crate::gguf::inspect(path)
-            .ok()
+        let facts = crate::gguf::inspect(path).ok();
+        let layers = facts
+            .as_ref()
             .and_then(|facts| facts.block_count)
             .and_then(|count| u32::try_from(count).ok())
             .filter(|count| *count > 0);
@@ -1876,14 +1906,33 @@ impl RuntimeService for MarinaRuntime {
                     "placement estimate unavailable: registered weight size is unknown or too large"
                         .to_owned(),
             })?;
-        Ok(PlacementEvaluation {
+        let kv_rate = facts.as_ref().and_then(crate::gguf::estimate_kv);
+        let declared_context = facts
+            .as_ref()
+            .and_then(|facts| facts.context)
+            .and_then(|context| u32::try_from(context).ok())
+            .filter(|context| *context > 0);
+        let evaluation = PlacementEvaluation {
             hardware: &hardware,
             accounting,
             policy: &self.resource_policy,
             model_bytes,
-            context_bytes: context_reservation(DEFAULT_CONTEXT_SIZE, artifact_kv_rate(&model))?,
-        }
-        .recommend(&configured_placement()?, layers))
+            context_bytes: context_reservation(DEFAULT_CONTEXT_SIZE, kv_rate)?,
+        };
+        let mut plan = evaluation.recommend(&configured_placement()?, layers);
+        let facts = facts.unwrap_or_default();
+        plan.model = Some(crate::api::ModelPlacementEvidence {
+            architecture: facts.architecture,
+            quantization: facts.quantization,
+            experts: facts.experts,
+            declared_context_tokens: declared_context,
+            kv_bytes_per_token: kv_rate,
+            estimated_weight_bytes: model_bytes,
+            load_preflight_context_tokens: DEFAULT_CONTEXT_SIZE,
+            estimated_cpu_context_token_budget: evaluation
+                .cpu_context_budget(kv_rate, declared_context),
+        });
+        Ok(plan)
     }
 
     fn event_bus(&self) -> EventBus {
@@ -1943,6 +1992,44 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{mpsc, Arc};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn placement_context_advice_uses_headroom_limits_and_allocation_units() {
+        let hardware = HardwareSnapshot {
+            available_ram_bytes: Some(1 << 28),
+            memory_scope: Some(crate::hardware::MemoryScope {
+                limit_bytes: Some(1 << 26),
+                available_bytes: Some(1 << 25),
+            }),
+            ..HardwareSnapshot::default()
+        };
+        let mut policy = ResourcePolicy {
+            memory_budget_bytes: Some(20 << 20),
+            safety_margin_bytes: 1 << 20,
+            runtime_overhead_bytes: 1 << 20,
+            load_peak_percent: 100,
+            ..ResourcePolicy::default()
+        };
+        let estimate = |policy: &ResourcePolicy, kv, context| {
+            super::PlacementEvaluation {
+                hardware: &hardware,
+                accounting: crate::api::ResourceAccounting {
+                    resident_weight_bytes: 4 << 20,
+                    ..Default::default()
+                },
+                policy,
+                model_bytes: 2 << 20,
+                context_bytes: 0,
+            }
+            .cpu_context_budget(kv, context)
+        };
+        assert_eq!(estimate(&policy, Some(16 * 1024), Some(4096)), Some(768));
+        assert_eq!(estimate(&policy, Some(16 * 1024), Some(500)), Some(500));
+        assert_eq!(estimate(&policy, None, Some(4096)), None);
+        assert_eq!(estimate(&policy, Some(16 * 1024), None), None);
+        policy.memory_budget_bytes = Some(7 << 20);
+        assert_eq!(estimate(&policy, Some(16 * 1024), Some(4096)), Some(0));
+    }
 
     #[test]
     fn placement_recommends_configured_gpu_and_evaluates_bounded_hybrid_and_cpu() {

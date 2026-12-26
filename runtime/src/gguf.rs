@@ -301,7 +301,7 @@ pub(crate) fn kv_bytes_per_token(path: &Path) -> io::Result<Option<u64>> {
 
 // Full-attention F16 K/V only. Hybrid, recurrent and sliding-window layouts
 // require their own allocation model and intentionally remain unknown.
-fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
+pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
     let arch = facts.architecture.as_deref()?;
     if !matches!(arch, "qwen2" | "llama") {
         return None;
