@@ -24,13 +24,13 @@ client cancellation. Chunked request bodies and HTTP pipelining are not qualifie
 | `POST /v1/chat/completions` | Text and inline image messages; stream or JSON; model-dependent tools | Native API suite and Python SDK |
 | `POST /v1/completions` | Legacy text generation, stream or JSON | Python SDK |
 | `POST /v1/responses` | Stateless text subset, stream or JSON; tools not supported | Python SDK |
-| `POST /v1/embeddings` | Backend/model-dependent embeddings | Implemented; not qualified with current Qwen generation models |
+| `POST /v1/embeddings` | Backend/model-dependent embeddings | Legacy unpooled decoder path restored in source; current native and SDK qualification pending |
 | `POST /v1/models/{id}/load` | Runtime-owned model admission | Implemented; separate from OpenAI compatibility |
 | `POST /v1/models/{id}/context/reset` | Reset model prompt cache | Implemented; separate from OpenAI compatibility |
 | `POST /v1/generations/{request_id}/cancel` | Cancel an authorized active/queued request | Native recovery suite |
 | `GET /api/version`, `/api/tags`, `/api/ps`; `POST /api/show` | Ollama-style discovery and residency subset | Implemented; `/api/ps` used by recovery suite |
 | `POST /api/chat`, `/api/generate` | Ollama-style generation and NDJSON | Implemented; native `/api/generate` disconnect recovery checked |
-| `POST /api/embed`, `/api/embeddings` | Backend/model-dependent embeddings subset | Implemented; current model profile not qualified |
+| `POST /api/embed`, `/api/embeddings` | Backend/model-dependent embeddings subset | Legacy unpooled decoder path restored in source; current native and SDK qualification pending |
 
 Implemented routes without listed live client evidence are not promoted to the
 qualified client contract. Responses storage/retrieval, hosted tools, model
@@ -145,10 +145,12 @@ no native handles, prompts, template bodies or credentials. Unload removes it.
 `POST /api/show` separates loaded supported `capabilities` from registry
 `declared_capabilities`, and exposes the same `runtime_profile`. Declaring a
 capability is insufficient to advertise an executable parser or modality. The
-current native adapter does not implement pooled/encoder embedding admission and
-extraction: it reports embedding declarations separately, does not advertise
-embedding execution, and returns an explicit unsupported error rather than an
-unqualified vector. Existing mock/other backend contracts are unchanged.
+native adapter advertises legacy unpooled embedding execution for decoder-only
+models whose pooling metadata is absent or explicitly unpooled. The adapter
+reports declared pooling separately and rejects pooled and encoder modes.
+The legacy path preserves its original vector selection. It accepts one
+physical batch per input, up to 512 tokens and subject to the model and request
+context limits. Native and SDK qualification of the restored path is pending.
 
 Tools select JSON-in-tool_call or function/parameter-in-tool_call handling from
 the loaded template, independent of filenames. Generation instructions follow

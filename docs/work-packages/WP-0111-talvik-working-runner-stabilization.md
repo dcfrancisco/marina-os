@@ -53,6 +53,33 @@ Talvik is the model provider; the coding assistant owns workspace tools.
 | Strict Clippy | Same strict command as release CI | Passed locally after ownership/assertion cleanup; final combined-build results recorded in the qualification report |
 | Release identity | Clean source commit matches CLI, daemon, and HTTP identity | Record against the final archive in the build qualification report |
 
+## Phase 1 embedding restoration
+
+CAP-009 and CAP-015 retain the historical unpooled decoder vector path on the
+existing OpenAI and Ollama routes. The native capability check covers absent
+and explicitly unpooled metadata and rejects pooled and encoder models.
+
+- Run the native adapter unit tests and check
+  `legacy_embedding_support_requires_an_unpooled_decoder`.
+- With the required native library configured and a small authorized unpooled
+  decoder GGUF provided as `TALVIK_TEST_EMBEDDING_GGUF`, run
+  `cargo test -p oid-llama-cpp-sys --lib tests::legacy_embedding_returns_a_vector_from_an_unpooled_decoder -- --ignored --exact`.
+- Run `scripts/qualify-embedding-clients.py` and
+  `scripts/qualify-embedding-clients.mjs` against the candidate package with a
+  known supported fixture. Check explicit errors for unsupported model modes
+  and over-limit inputs. Capture the artifact, native backend, model and SDK
+  identities in the qualification record.
+
+Focused validation on the restoration source used the installed native
+libraries and a disposable Cargo target directory. The locked offline
+`oid-llama-cpp-sys` and `oid-llama-cpp-adapter` library suites passed 29 tests
+(23 + 6), with 12 opt-in tests ignored (10 + 2). Strict Clippy for both crates
+with `--lib --tests -- -D warnings`, workspace formatting, and
+`git diff --check` passed. No model execution was performed. Native model
+execution and packaged SDK qualification remain open for the restored path.
+Mode-specific pooling and encoder execution remain separately tracked in
+CAP-051 and CAP-052 under WP-0108/WP-0109.
+
 ## RC promotion gates
 
 Do not tag or advertise an RC until the local gates above are recorded against
