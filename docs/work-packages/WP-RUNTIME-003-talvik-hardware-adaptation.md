@@ -30,6 +30,30 @@ Ten focused worker policy, topology, filesystem and memory-scope tests
 passed offline, with strict scoped Clippy and workspace formatting. Model
 execution and target-hardware qualification remain open.
 
+## Machine profile and backend evidence
+
+Linux discovery inspects at most 256 visible PCI entries and records display
+and processing-accelerator vendor IDs, binding names and reported driver
+versions. An incomplete scan leaves PCI evidence unknown. Hardware and driver
+observations cannot enable a backend. A route is available only when the
+linked runtime reports a usable device. Unavailable, undetected, unsupported
+and unknown are distinct results. Portable CPU fallback and acceleration
+qualification retain the existing placement policy.
+
+Talvik records a versioned diagnostic profile beside the configured daemon
+registry at startup. The profile contains stable machine, resource-limit,
+driver, device and build evidence, and CPU worker defaults before operator
+settings. Changes to the schema or to observed inputs replace the prior
+profile. Transient free memory is excluded. Missing native-library identity
+remains unknown; profile contents are never loaded as configuration or reused
+as optimization evidence. Exact model- and runtime-version-aware invalidation
+will be required before automatic reuse of measured tuning results.
+
+Fourteen focused hardware, placement and resource-response tests passed
+offline, including temporary-directory profile replacement, missing CUDA
+runtime evidence and discrete/shared-device fixtures. Strict scoped Clippy,
+formatting and diff checks passed. No daemon was started to verify persistence.
+
 ## Qualification boundaries
 
 Use offline discovery, accounting, configuration and policy fixtures on the

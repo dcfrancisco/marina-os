@@ -9,6 +9,7 @@ use std::path::Path;
 
 #[cfg(target_os = "linux")]
 mod linux_limits;
+pub mod machine;
 
 /// Capacity and currently available bytes for one resource pool.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

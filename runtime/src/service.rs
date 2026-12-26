@@ -305,6 +305,33 @@ impl MarinaRuntime {
         &self.config.name
     }
 
+    /// Update the versioned machine observations alongside the configured registry.
+    /// This profile is diagnostic and never supplies operator settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the user-scoped profile cannot be recorded.
+    pub fn record_machine_profile(&self, build: &serde_json::Value) -> std::io::Result<()> {
+        let Some(registry) = self.config.registry_path.as_deref() else {
+            return Ok(());
+        };
+        let hardware = self.hardware.snapshot();
+        let backend = self.backends.memory_capabilities();
+        let native_version = self
+            .backends
+            .discover()
+            .into_iter()
+            .find(|backend| backend.active)
+            .and_then(|backend| backend.descriptor.library_version);
+        let profile = crate::hardware::machine::profile(
+            &hardware,
+            backend.as_ref(),
+            native_version.as_deref(),
+            build,
+        );
+        crate::hardware::machine::record_profile(registry, &profile).map(|_| ())
+    }
+
     fn touch_model(&self, id: &str) {
         if let Ok(mut last_used) = self.last_used.lock() {
             last_used.insert(id.to_owned(), Instant::now());
@@ -1766,9 +1793,14 @@ impl RuntimeService for MarinaRuntime {
             .clone()
             .or_else(|| crate::config::talvik_home_directory().map(|home| home.join("models")));
         let hardware = self.hardware.snapshot();
+        let backend = self.backends.memory_capabilities();
         crate::api::ResourceInventory {
             accounting: self.accounting(&hardware),
             threads: Some(oid_model_runner::execution_config::current_thread_plan()),
+            adaptation: Some(crate::hardware::machine::adaptation_inventory(
+                &hardware,
+                backend.as_ref(),
+            )),
             hardware,
             model_storage: model_directory
                 .as_deref()
@@ -1782,7 +1814,7 @@ impl RuntimeService for MarinaRuntime {
                 runtime_overhead_bytes: self.resource_policy.runtime_overhead_bytes,
             }),
             placement: crate::config::placement_config().ok().map(Into::into),
-            backend: self.backends.memory_capabilities(),
+            backend,
         }
     }
 

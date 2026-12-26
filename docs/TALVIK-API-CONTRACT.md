@@ -70,6 +70,11 @@ constraints. Where a finite limit is visible but usage is unknown, admission
 headroom is unknown. `inference_threads` reports the worker count and rationale
 for the next new context. `TALVIK_THREADS` supplies an explicit worker count
 within `TALVIK_MAX_INFERENCE_THREADS` when a ceiling is configured.
+The additive `hardware_adaptation` object distinguishes bounded physical PCI
+evidence from the native runtime's available routes. `available` means a
+usable device is reported by the runtime; the route still requires model
+compatibility and policy checks. The daemon's local machine profile is
+diagnostic. It does not override explicit configuration.
 
 The additive `accounting` object reports distinct estimates for resident
 weights and retained contexts, logical reservations for active context and

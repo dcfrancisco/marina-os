@@ -47,6 +47,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let listener = ipc::bind_listener()?;
     let configuration = config::load().map_err(std::io::Error::other)?;
     let runtime = Arc::new(Runtime::start(configuration)?);
+    if let Err(error) = runtime.record_machine_profile(&build_info::json("talvikd", None)) {
+        eprintln!("Talvik machine capability profile could not be saved: {error}");
+    }
     let default_model = config::default_model().map_err(std::io::Error::other)?;
     let default_model_id = default_model.as_ref().map(|model| model.id.clone());
     let readiness = Arc::new(http::Readiness::new());

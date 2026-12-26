@@ -65,6 +65,8 @@ pub struct ResourceInventory {
     pub accounting: Option<ResourceAccounting>,
     /// CPU worker policy for the next new context, when provided.
     pub threads: Option<oid_model_runner::execution_config::ThreadPlan>,
+    /// Read-only backend and device evidence collected for adaptation.
+    pub adaptation: Option<serde_json::Value>,
 }
 
 /// One static placement option considered for a registered model.

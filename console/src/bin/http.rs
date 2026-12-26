@@ -654,6 +654,7 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
             "operator_ceiling": threads.ceiling,
             "reason": threads.reason
         })),
+        "hardware_adaptation": inventory.adaptation,
         "accelerators": accelerators,
         "model_storage": inventory.model_storage.map(|storage| json!({
             "total_bytes": storage.capacity.total_bytes,
