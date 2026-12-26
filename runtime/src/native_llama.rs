@@ -102,6 +102,17 @@ impl Backend for LlamaCppAdapter {
     }
 
     fn load_model(&self, model: &ModelMetadata) -> Result<LoadedModel, RuntimeError> {
+        let placement = crate::config::placement_config().map_err(|error| {
+            RuntimeError::InvalidModel(format!("invalid placement configuration: {error}"))
+        })?;
+        self.load_model_with_placement(model, &placement.into())
+    }
+
+    fn load_model_with_placement(
+        &self,
+        model: &ModelMetadata,
+        placement: &oid_model_runner::PlacementRequest,
+    ) -> Result<LoadedModel, RuntimeError> {
         let model_id = ModelId::new(model.id.clone())
             .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
         let path = ModelPath::new(model.location.clone())
@@ -118,14 +129,7 @@ impl Backend for LlamaCppAdapter {
                 model_id,
                 path,
                 vision_projector_path,
-                placement: {
-                    let placement = crate::config::placement_config().map_err(|error| {
-                        RuntimeError::InvalidModel(format!(
-                            "invalid placement configuration: {error}"
-                        ))
-                    })?;
-                    placement.into()
-                },
+                placement: placement.clone(),
             })
             .map_err(|error| RuntimeError::NativeBackend(error.to_string()))?;
         Ok(LoadedModel {

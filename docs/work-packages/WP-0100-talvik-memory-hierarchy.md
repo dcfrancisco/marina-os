@@ -88,3 +88,35 @@ LRU recovery, residency, context reset, queueing and the resource response.
 Strict Clippy for the runtime and daemon test targets, workspace formatting,
 and diff checks passed. Native allocation and target hardware qualification
 remain open.
+
+## Static recommendations and opt-in adaptive placement
+
+`GET /v1/models/{id}/placement` evaluates registered nonresident models using
+the existing admission checks and a single inventory snapshot. It explains
+the configured, CPU, maximum GPU offload and static hybrid candidates.
+Hybrid evaluation uses the existing `n_gpu_layers` control and, where
+available, a bounded header-only layer count. A partial layer count never
+discounts the whole-model VRAM envelope. The local host ABI inspection
+supports the existing control, and this slice adds no native symbols or
+unverified offload controls. Exact release-pin confirmation remains open.
+
+`TALVIK_ADAPTIVE_PLACEMENT=1` enables the CPU alternative at load after a
+retryable GPU admission failure, provided the configured policy permits CPU
+and host admission has passed. The GPU envelope then includes conservative
+context and runtime-overhead allowances. The backend receives the admitted
+request directly. A CPU fallback preserves the requested backend and policy
+in model diagnostics and reports the reason. Both default and opt-in modes
+still use the existing residency limit, pinning and bounded LRU recovery.
+
+Real-model embedding execution, pooled and encoder embedding obligations,
+packaged client checks, exact `b12060` confirmation, target hardware,
+GPU containers, and MarinaOS M0 qualification remain open. This work neither
+requires nor establishes runtime tensor relocation, model streaming from
+NVMe, or predictive expert loading.
+
+| Verification layer | Status |
+| --- | --- |
+| Source implementation | Placement recommendation, admitted backend request, and opt-in resource fallback implemented. Dedicated VRAM context bounds exclude models on known shared pools. |
+| Offline verification | 17 focused runtime and daemon checks passed with the installed native library and a temporary Cargo target. They cover deterministic options, insufficient capacity, opt-in policy, shared memory, queueing, LRU, pinning, reset and additive wire responses. Strict scoped Clippy, workspace formatting, and diff checks passed. |
+| Native model and packaged qualification | Open. No model ran. Observed layer, weight and KV allocation and packaged route and client behavior require a candidate with the exact native dependency. |
+| Target-hardware qualification | Open. Require measurements and recovery evidence on the intended systems, including the independent GPU container obligation and full CAP-042 tier-transfer criterion. |

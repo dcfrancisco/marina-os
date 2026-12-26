@@ -159,6 +159,18 @@ pub trait Backend: Send + Sync {
     ///
     /// Returns an error when the backend cannot load the requested model.
     fn load_model(&self, model: &ModelMetadata) -> Result<LoadedModel, RuntimeError>;
+    /// Load a model with the runtime's admitted static placement.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the backend rejects the load.
+    fn load_model_with_placement(
+        &self,
+        model: &ModelMetadata,
+        _placement: &oid_model_runner::PlacementRequest,
+    ) -> Result<LoadedModel, RuntimeError> {
+        self.load_model(model)
+    }
     /// Unload a model by runtime model identifier.
     ///
     /// # Errors
@@ -432,16 +444,40 @@ impl BackendManager {
     ///
     /// Returns an error when no active backend exists or loading fails.
     pub fn load_model(&self, model: &ModelMetadata) -> Result<LoadedModel, RuntimeError> {
+        self.load_model_inner(model, None)
+    }
+
+    /// Load with the exact static placement evaluated by runtime admission.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no active backend exists or loading fails.
+    pub fn load_model_with_placement(
+        &self,
+        model: &ModelMetadata,
+        placement: &oid_model_runner::PlacementRequest,
+    ) -> Result<LoadedModel, RuntimeError> {
+        self.load_model_inner(model, Some(placement))
+    }
+
+    fn load_model_inner(
+        &self,
+        model: &ModelMetadata,
+        placement: Option<&oid_model_runner::PlacementRequest>,
+    ) -> Result<LoadedModel, RuntimeError> {
         let state = self.lock_state()?;
         let id = state
             .active
             .as_deref()
             .ok_or_else(|| RuntimeError::BackendNotEnabled("<active>".to_owned()))?;
-        state
+        let backend = state
             .backends
             .get(id)
-            .ok_or_else(|| RuntimeError::BackendNotFound(id.to_owned()))?
-            .load_model(model)
+            .ok_or_else(|| RuntimeError::BackendNotFound(id.to_owned()))?;
+        match placement {
+            Some(placement) => backend.load_model_with_placement(model, placement),
+            None => backend.load_model(model),
+        }
     }
 
     /// Unload a model through the selected active backend.

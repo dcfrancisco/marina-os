@@ -112,6 +112,11 @@ pub fn placement_config() -> Result<PlacementConfig, String> {
     if policy == oid_model_runner::PlacementPolicy::GpuRequired && gpu_layers == Some(0) {
         return Err("gpu-required placement cannot request zero GPU layers".to_owned());
     }
+    if policy == oid_model_runner::PlacementPolicy::GpuRequired
+        && backend == oid_model_runner::ExecutionBackend::Cpu
+    {
+        return Err("gpu-required placement cannot request CPU".to_owned());
+    }
     if policy == oid_model_runner::PlacementPolicy::CpuOnly
         && backend != oid_model_runner::ExecutionBackend::Cpu
         && backend != oid_model_runner::ExecutionBackend::Auto

@@ -10,7 +10,7 @@ pub(crate) struct DiscoveryFacts {
     pub context: Option<u64>,
     pub quantization: Option<&'static str>,
     pub experts: Option<oid_model_runner::ExpertInfo>,
-    block_count: Option<u64>,
+    pub(crate) block_count: Option<u64>,
     embedding_length: Option<u64>,
     expert_metadata_present: bool,
     alignment: Option<u64>,

@@ -36,6 +36,8 @@ pub struct ResourceAccounting {
     pub resident_weights_unknown: usize,
     /// Conservative dedicated VRAM weight bound, excluding known shared pools.
     pub dedicated_vram_weight_bound_bytes: u64,
+    /// Context upper bound for resident models that may use dedicated VRAM.
+    pub dedicated_vram_context_bound_bytes: u64,
     /// Observed per-model VRAM subtotal, only when every relevant value is known.
     pub observed_dedicated_vram_bytes: Option<u64>,
     /// Best-effort high-water context estimates outside the active reservation.
@@ -61,6 +63,32 @@ pub struct ResourceInventory {
     pub backend: Option<crate::backends::BackendMemoryCapabilities>,
     /// Logical accounting, separate from process RSS and native device counters.
     pub accounting: Option<ResourceAccounting>,
+}
+
+/// One static placement option considered for a registered model.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlacementCandidate {
+    /// Stable candidate name.
+    pub mode: &'static str,
+    /// Selected execution backend when determinable.
+    pub backend: Option<oid_model_runner::ExecutionBackend>,
+    /// Requested static layer limit, when applicable.
+    pub gpu_layers: Option<u32>,
+    /// Whether the candidate passes conservative admission. Unknown is explicit.
+    pub admissible: Option<bool>,
+    /// Reason for the result, including which estimates or restrictions apply.
+    pub reason: String,
+}
+
+/// Read-only placement plan from one hardware and accounting snapshot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlacementRecommendation {
+    /// Candidates in stable presentation order.
+    pub candidates: Vec<PlacementCandidate>,
+    /// Recommended candidate name, when admission has a result.
+    pub recommended: Option<&'static str>,
+    /// Whether resource-driven CPU fallback is enabled for future loads.
+    pub adaptive_fallback_enabled: bool,
 }
 
 /// Deterministic service data used by clients such as the Phase 2 console.
@@ -263,6 +291,19 @@ pub trait RuntimeService: Send + Sync {
             hardware: self.hardware(),
             ..ResourceInventory::default()
         }
+    }
+    /// Evaluate static placement options for a registered model without loading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the model is unknown or planning is unavailable.
+    fn placement_recommendation(
+        &self,
+        _id: &str,
+    ) -> Result<PlacementRecommendation, oid_shared::RuntimeError> {
+        Err(oid_shared::RuntimeError::NotImplemented(
+            "placement recommendation",
+        ))
     }
     /// Return an event publisher handle.
     fn event_bus(&self) -> EventBus;

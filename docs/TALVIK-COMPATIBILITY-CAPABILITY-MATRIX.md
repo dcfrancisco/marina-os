@@ -64,13 +64,13 @@ obligations to the matrix.
 | ID | Capability | Current status | Work package | Acceptance evidence |
 | --- | --- | --- | --- | --- |
 | CAP-042 | Tiered VRAM, RAM and NVMe management | Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Managed tier movement remains open. | [WP-0100](work-packages/WP-0100-talvik-memory-hierarchy.md) | Observed allocation and transfer across supported memory tiers with bounded pressure and recovery. Source inventory and admission fixtures are intermediate evidence. |
-| CAP-043 | Dynamic tensor placement | Static native layer offload exists; adaptive placement is planned | WP-0100 | Observed placement changes with rollback, stable output and truthful metrics |
+| CAP-043 | Dynamic tensor placement | Partial precursor. Deterministic recommendations evaluate CPU, GPU maximum-layer offload and bounded static hybrid offload. Opt-in CPU fallback can respond to GPU memory pressure before load. Runtime tensor movement remains open. | WP-0100 | Observed placement changes with rollback, stable output and truthful metrics |
 | CAP-044 | Expert residency and caching | Expert diagnostics exist; managed residency planned pending native MoE qualification | MoE residency and prefetch | Real MoE fixture with bounded residency, hits, misses and evictions |
 | CAP-045 | Predictive MoE expert loading | Planned | MoE residency and prefetch | Measured prefetch benefit and overhead against demand-only loading under the same budget |
 | CAP-046 | Speculative decoding | Planned | Speculative decoding | Native draft acceptance, bounded cancellation, output checks and decode performance comparison |
 | CAP-047 | Dynamic KV cache management | Persistent context and scoped KV estimates exist; dynamic cache policy planned | WP-0098 | Growth, reuse, cleanup, isolation and memory limits under representative sequences |
 | CAP-048 | Continuous batching | Single-active FIFO and prompt batching exist; continuous request batching planned | WP-0094 | Independent streams, bounded fairness, cancellation and residency under interleaved decode |
-| CAP-049 | Adaptive resource admission | Static budgets, live availability and bounded recovery exist; adaptive policy planned | WP-0093 | Reproducible pressure decisions, hard-limit enforcement and conservative handling of unknowns |
+| CAP-049 | Adaptive resource admission | Partial implementation. Logical reservations, configured budgets, conservative pool bounds and opt-in pre-load CPU fallback feed existing bounded recovery. Native pressure and target runs remain open. | WP-0093/WP-0100 | Reproducible pressure decisions, hard-limit enforcement and conservative handling of unknowns |
 | CAP-050 | Distributed workload coordination | Planned; ADR-0073 remains proposed | Distributed coordination | Authorized delegation, loss-of-node recovery, request cancellation and correlated evidence |
 
 ## Embedding obligations

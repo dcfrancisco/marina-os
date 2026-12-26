@@ -429,6 +429,20 @@ fn handle(
             };
             generate(&mut stream, runtime, &request, &identity, owners, endpoint)
         }
+        ("GET", path) if path.starts_with("/v1/models/") && path.ends_with("/placement") => {
+            if !scope_allowed(&identity, auth::MODELS_READ) {
+                return respond_scope_error(&mut stream, auth::MODELS_READ);
+            }
+            let model = path
+                .trim_start_matches("/v1/models/")
+                .trim_end_matches("/placement");
+            match runtime.placement_recommendation(model) {
+                Ok(plan) => respond_json(&mut stream, 200, placement_recommendation_json(plan)),
+                Err(error) => {
+                    respond_error(&mut stream, runtime_error_status(&error), error.to_string())
+                }
+            }
+        }
         ("POST", path) if path.starts_with("/v1/models/") && path.ends_with("/load") => {
             if !scope_allowed(&identity, auth::MODELS_ADMIN) {
                 return respond_scope_error(&mut stream, auth::MODELS_ADMIN);
@@ -633,6 +647,7 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
             "estimated_resident_weight_bytes": accounting.resident_weight_bytes,
             "resident_weights_unknown": accounting.resident_weights_unknown,
             "dedicated_vram_weight_bound_bytes": accounting.dedicated_vram_weight_bound_bytes,
+            "dedicated_vram_context_bound_bytes": accounting.dedicated_vram_context_bound_bytes,
             "observed_dedicated_vram_bytes": accounting.observed_dedicated_vram_bytes,
             "estimated_retained_context_bytes": accounting.retained_context_bytes,
             "active_context_reservation_bytes": accounting.active_context_bytes,
@@ -647,6 +662,27 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
             "id": backend.id,
             "static_gpu_layer_limit": backend.static_gpu_layer_limit
         }))
+    })
+}
+
+fn placement_recommendation_json(plan: oid_runtime::api::PlacementRecommendation) -> Value {
+    let candidates = plan
+        .candidates
+        .into_iter()
+        .map(|candidate| {
+            json!({
+                "mode": candidate.mode,
+                "backend": candidate.backend.map(oid_runtime::ExecutionBackend::as_str),
+                "gpu_layers_requested": candidate.gpu_layers,
+                "admissible": candidate.admissible,
+                "reason": candidate.reason
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "candidates": candidates,
+        "recommended": plan.recommended,
+        "adaptive_fallback_enabled": plan.adaptive_fallback_enabled
     })
 }
 
@@ -4644,6 +4680,26 @@ fn unique_request_id() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn placement_recommendation_preserves_unknown_decisions_on_the_wire() {
+        let response =
+            super::placement_recommendation_json(oid_runtime::api::PlacementRecommendation {
+                candidates: vec![oid_runtime::api::PlacementCandidate {
+                    mode: "hybrid",
+                    backend: None,
+                    gpu_layers: None,
+                    admissible: None,
+                    reason: "artifact layer count is unknown".to_owned(),
+                }],
+                recommended: None,
+                adaptive_fallback_enabled: false,
+            });
+        assert_eq!(response["candidates"][0]["mode"], "hybrid");
+        assert!(response["candidates"][0]["admissible"].is_null());
+        assert!(response["recommended"].is_null());
+        assert_eq!(response["adaptive_fallback_enabled"], false);
+    }
+
     #[test]
     fn resource_inventory_preserves_unknown_ram_and_exhausted_storage() {
         let inventory = oid_runtime::api::ResourceInventory {

@@ -21,6 +21,7 @@ client cancellation. Chunked request bodies and HTTP pipelining are not qualifie
 | `GET /healthz`, `/readyz` | Process health versus current model-residency readiness | Local service checks |
 | `GET /v1/version` | Build identity | Local installed build checks |
 | `GET /v1/resources` | Host RAM, native devices, model-store filesystem capacity, configured admission budgets and placement controls; requires `models:read` | Source fixtures; target hardware and packaged qualification open |
+| `GET /v1/models/{id}/placement` | Read-only placement recommendation for a nonresident registered model; requires `models:read` | Source fixtures; native and target qualification open |
 | `GET /v1/models` | Registered model list, default/residency/memory hints | Official Python SDK discovery |
 | `POST /v1/chat/completions` | Text and inline image messages; stream or JSON; model-dependent tools | Native API suite and Python SDK |
 | `POST /v1/completions` | Legacy text generation, stream or JSON | Python SDK |
@@ -69,6 +70,22 @@ VRAM bound is a pool-specific admission figure and can overlap the aggregate
 weight estimate. Shared accelerator memory is included in the host pool.
 Actual dedicated VRAM attribution is `null` when unavailable. Process RSS
 and available device capacity remain separate observations.
+
+The placement recommendation evaluates the configured request, CPU, GPU
+maximum-layer offload, and bounded hybrid offload in stable order. A hybrid
+candidate uses the existing layer-limit control and a bounded GGUF layer count.
+The candidate retains the conservative whole-model memory envelope since a
+layer count does not establish which bytes are offloaded. A `null` decision
+means required evidence is unavailable. A recommendation neither loads a
+model nor evicts one. Already-resident models keep their placement and appear
+in `/api/ps`.
+
+`TALVIK_ADAPTIVE_PLACEMENT=1` enables a CPU alternative when a permitted
+GPU request fails retryable memory admission and host admission passes.
+Talvik still honors required GPU, explicit layer limits, pinning, the resident
+limit, and bounded recovery. The opt-in GPU check uses conservative context
+and overhead estimates in its device envelope. A fallback appears in
+existing placement diagnostics with the admission reason.
 
 ## Generation and streaming
 
