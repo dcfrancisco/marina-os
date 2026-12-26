@@ -804,9 +804,8 @@ fn indexed_devices() -> Vec<(usize, NativeDevice)> {
                     .to_string_lossy()
                     .to_ascii_lowercase()
             };
-            let Some(backend) =
-                classify_native_device(ffi::ggml_backend_dev_type(device), &backend_name)
-            else {
+            let device_type = ffi::ggml_backend_dev_type(device);
+            let Some(backend) = classify_native_device(device_type, &backend_name) else {
                 continue;
             };
             let name = CStr::from_ptr(ffi::ggml_backend_dev_name(device))
@@ -819,22 +818,15 @@ fn indexed_devices() -> Vec<(usize, NativeDevice)> {
                 std::ptr::addr_of_mut!(free),
                 std::ptr::addr_of_mut!(total),
             );
-            // The pinned ggml API does not expose a portable dedicated/shared
-            // pool flag. Metal is unified and CUDA reports dedicated device
-            // memory; Vulkan remains unknown because it may be discrete or
-            // integrated. CPU capacity is host memory.
-            let shared_memory = match backend {
-                NativeBackend::Metal | NativeBackend::Cpu => Some(true),
-                NativeBackend::Cuda => Some(false),
-                NativeBackend::Vulkan => None,
-            };
+            let shared_memory = device_shared_memory(backend, device_type);
+            let (free_memory_bytes, total_memory_bytes) = reported_device_memory(free, total);
             devices.push((
                 index,
                 NativeDevice {
                     backend,
                     name,
-                    free_memory_bytes: u64::try_from(free).ok().filter(|value| *value > 0),
-                    total_memory_bytes: u64::try_from(total).ok().filter(|value| *value > 0),
+                    free_memory_bytes,
+                    total_memory_bytes,
                     shared_memory,
                 },
             ));
@@ -845,6 +837,27 @@ fn indexed_devices() -> Vec<(usize, NativeDevice)> {
     {
         Vec::new()
     }
+}
+
+#[cfg(any(native_llama_cpp, test))]
+fn device_shared_memory(backend: NativeBackend, device_type: i32) -> Option<bool> {
+    // An explicitly integrated GPU uses host memory. Keep generic Vulkan
+    // classifications conservative across driver implementations.
+    match (backend, device_type) {
+        (NativeBackend::Metal | NativeBackend::Cpu, _) | (_, 2) => Some(true),
+        (NativeBackend::Cuda, 1) => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(any(native_llama_cpp, test))]
+fn reported_device_memory(free: usize, total: usize) -> (Option<u64>, Option<u64>) {
+    let available =
+        u64::try_from(free)
+            .ok()
+            .filter(|_| if total == 0 { free > 0 } else { free <= total });
+    let capacity = u64::try_from(total).ok().filter(|value| *value > 0);
+    (available, capacity)
 }
 
 #[cfg(any(native_llama_cpp, test))]
@@ -2219,6 +2232,18 @@ impl NativeModel {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
+    #[test]
+    fn device_memory_distinguishes_exhausted_partial_and_unreported_pools() {
+        use super::{device_shared_memory, reported_device_memory, NativeBackend};
+        assert_eq!(reported_device_memory(0, 128), (Some(0), Some(128)));
+        assert_eq!(reported_device_memory(64, 0), (Some(64), None));
+        assert_eq!(reported_device_memory(0, 0), (None, None));
+        assert_eq!(reported_device_memory(129, 128), (None, Some(128)));
+        assert_eq!(device_shared_memory(NativeBackend::Cuda, 1), Some(false));
+        assert_eq!(device_shared_memory(NativeBackend::Cuda, 2), Some(true));
+        assert_eq!(device_shared_memory(NativeBackend::Vulkan, 1), None);
+    }
+
     #[test]
     fn legacy_embedding_support_requires_an_unpooled_decoder() {
         assert!(super::supports_legacy_embedding(true, false, None));

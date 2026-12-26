@@ -454,7 +454,7 @@ fn admit_generation(
         .map_or(0, |model| model.memory_bytes);
     let resident_bytes = resident.values().map(|model| model.memory_bytes).sum();
     admit_memory_with_kv(
-        hardware.snapshot().available_ram_bytes,
+        hardware.snapshot().host_memory().available_bytes,
         resident_bytes,
         model_bytes,
         request.options.context_size,
@@ -563,61 +563,75 @@ fn admit_gpu_load(
     let placement = crate::config::placement_config().map_err(|error| {
         RuntimeError::ModelLifecycle(format!("invalid placement configuration: {error}"))
     })?;
-    if placement.policy == oid_model_runner::PlacementPolicy::CpuOnly
-        || placement.backend == oid_model_runner::ExecutionBackend::Cpu
-    {
+    admit_gpu_placement(
+        &placement.into(),
+        hardware,
+        resident_gpu_bytes,
+        model_bytes,
+        policy,
+    )
+}
+
+fn admit_gpu_placement(
+    placement: &oid_model_runner::PlacementRequest,
+    hardware: &HardwareSnapshot,
+    resident_gpu_bytes: u64,
+    model_bytes: u64,
+    policy: &ResourcePolicy,
+) -> Result<(), RuntimeError> {
+    let backend = oid_llama_cpp_adapter::LlamaCppModelRunner::planned_backend(
+        placement,
+        &hardware.accelerator_devices,
+    )
+    .map_err(|error| RuntimeError::ResourceAdmission {
+        retryable: false,
+        message: error.to_string(),
+    })?;
+    if backend == oid_model_runner::ExecutionBackend::Cpu || placement.gpu_layers == Some(0) {
         return Ok(());
     }
-    let candidates: Vec<_> = hardware
+    // The native adapter loads on the first registered device for this backend.
+    // Another device's reported capacity cannot satisfy that load.
+    let device = hardware
         .accelerator_devices
         .iter()
-        .filter(|device| device.backend != oid_model_runner::ExecutionBackend::Cpu)
-        .filter(|device| {
-            placement.backend == oid_model_runner::ExecutionBackend::Auto
-                || placement.backend == device.backend
-        })
-        .collect();
-    if placement.policy == oid_model_runner::PlacementPolicy::Automatic
-        && placement.backend == oid_model_runner::ExecutionBackend::Auto
-    {
-        let qualified = std::env::var("TALVIK_QUALIFIED_GPU_BACKENDS").unwrap_or_default();
-        let qualified = qualified.split(',').map(str::trim).collect::<BTreeSet<_>>();
-        if !candidates
-            .iter()
-            .any(|device| qualified.contains(device.backend.as_str()))
-        {
-            return Ok(());
-        }
-    }
-    if candidates.is_empty() {
-        if placement.policy == oid_model_runner::PlacementPolicy::GpuRequired {
-            return Err(RuntimeError::ResourceAdmission {
-                retryable: false,
-                message: "GPU placement required but no compiled, initialized, usable backend is available".to_owned(),
-            });
-        }
-        return Ok(());
-    }
-    let dedicated = candidates
-        .iter()
-        .find(|device| device.shared_memory == Some(false));
-    let Some(device) = dedicated else {
-        // Shared/unified memory is already protected by host admission and
-        // must not be counted a second time as dedicated VRAM.
-        if candidates
-            .iter()
-            .any(|device| device.shared_memory.is_none())
-            && placement.policy == oid_model_runner::PlacementPolicy::GpuRequired
+        .find(|device| device.available && device.backend == backend)
+        .ok_or_else(|| RuntimeError::ResourceAdmission {
+            retryable: false,
+            message: "the selected GPU is unavailable in the hardware inventory".to_owned(),
+        })?;
+    admit_device_memory(
+        device,
+        placement.policy,
+        resident_gpu_bytes,
+        model_bytes,
+        policy,
+    )
+}
+
+fn admit_device_memory(
+    device: &oid_model_runner::DeviceCapability,
+    placement_policy: oid_model_runner::PlacementPolicy,
+    resident_gpu_bytes: u64,
+    model_bytes: u64,
+    policy: &ResourcePolicy,
+) -> Result<(), RuntimeError> {
+    match device.shared_memory {
+        None if placement_policy == oid_model_runner::PlacementPolicy::GpuRequired
+            || policy.gpu_memory_budget_bytes.is_some() =>
         {
             return Err(RuntimeError::ResourceAdmission {
                 retryable: true,
-                message:
-                    "GPU memory admission unavailable: dedicated versus shared memory is unknown"
-                        .to_owned(),
+                message: format!(
+                    "GPU memory admission unavailable: memory pool for {} is unknown",
+                    device.name
+                ),
             });
         }
-        return Ok(());
-    };
+        // Host admission accounts for shared memory.
+        Some(true) | None => return Ok(()),
+        Some(false) => {}
+    }
     let peak_model_bytes = model_bytes
         .saturating_mul(policy.load_peak_percent)
         .saturating_add(99)
@@ -923,7 +937,7 @@ impl RuntimeService for MarinaRuntime {
         // additional repack/working memory beyond its registry estimate.
         let kv_rate = artifact_kv_rate(&model);
         admit_memory_with_kv(
-            hardware.available_ram_bytes,
+            hardware.host_memory().available_bytes,
             resident_bytes,
             peak_estimated_model_bytes,
             DEFAULT_CONTEXT_SIZE,
@@ -935,7 +949,7 @@ impl RuntimeService for MarinaRuntime {
         match self.backends.load_model(&model) {
             Ok(loaded) => {
                 if let Err(error) = admit_memory_with_kv(
-                    self.hardware.snapshot().available_ram_bytes,
+                    self.hardware.snapshot().host_memory().available_bytes,
                     resident_bytes,
                     loaded.memory_bytes,
                     DEFAULT_CONTEXT_SIZE,
@@ -1386,6 +1400,29 @@ impl RuntimeService for MarinaRuntime {
         self.hardware.snapshot()
     }
 
+    fn resource_inventory(&self) -> crate::api::ResourceInventory {
+        let model_directory = self
+            .config
+            .model_directory
+            .clone()
+            .or_else(|| crate::config::talvik_home_directory().map(|home| home.join("models")));
+        crate::api::ResourceInventory {
+            hardware: self.hardware.snapshot(),
+            model_storage: model_directory
+                .as_deref()
+                .and_then(crate::hardware::model_storage_capacity),
+            budgets: Some(crate::api::MemoryBudgets {
+                host_bytes: self.resource_policy.memory_budget_bytes,
+                dedicated_vram_bytes: self.resource_policy.gpu_memory_budget_bytes,
+                host_reserve_bytes: self.resource_policy.safety_margin_bytes,
+                vram_reserve_bytes: self.resource_policy.vram_reserve_bytes,
+                load_peak_percent: self.resource_policy.load_peak_percent,
+            }),
+            placement: crate::config::placement_config().ok().map(Into::into),
+            backend: self.backends.memory_capabilities(),
+        }
+    }
+
     fn event_bus(&self) -> EventBus {
         self.bus.clone()
     }
@@ -1443,6 +1480,79 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{mpsc, Arc};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn dedicated_vram_admission_preserves_reserve_budget_and_shared_pool_rules() {
+        use oid_model_runner::{DeviceCapability, ExecutionBackend, PlacementPolicy};
+
+        let mut device = DeviceCapability {
+            backend: ExecutionBackend::Cuda,
+            name: "fixture".to_owned(),
+            compiled: true,
+            available: true,
+            free_memory_bytes: Some(150),
+            total_memory_bytes: Some(1024),
+            shared_memory: Some(false),
+        };
+        let policy = ResourcePolicy {
+            vram_reserve_bytes: 25,
+            load_peak_percent: 125,
+            gpu_memory_budget_bytes: Some(200),
+            ..ResourcePolicy::default()
+        };
+        let admit = |device: &DeviceCapability, resident| {
+            super::admit_device_memory(device, PlacementPolicy::GpuRequired, resident, 100, &policy)
+        };
+        assert!(admit(&device, 50).is_ok());
+        assert!(admit(&device, 51).is_err());
+        device.free_memory_bytes = Some(0);
+        assert!(admit(&device, 0).is_err());
+        device.shared_memory = Some(true);
+        assert!(admit(&device, 0).is_ok());
+        device.shared_memory = None;
+        assert!(admit(&device, 0).is_err());
+    }
+
+    #[test]
+    fn admission_checks_the_device_the_native_planner_will_select() {
+        use oid_model_runner::{
+            DeviceCapability, ExecutionBackend, PlacementPolicy, PlacementRequest,
+        };
+
+        let first = DeviceCapability {
+            backend: ExecutionBackend::Cuda,
+            name: "first".to_owned(),
+            compiled: true,
+            available: true,
+            free_memory_bytes: Some(0),
+            total_memory_bytes: Some(1024),
+            shared_memory: Some(false),
+        };
+        let second = DeviceCapability {
+            name: "second".to_owned(),
+            free_memory_bytes: Some(1024),
+            ..first.clone()
+        };
+        let hardware = HardwareSnapshot {
+            accelerator_devices: vec![first, second],
+            ..HardwareSnapshot::default()
+        };
+        let policy = ResourcePolicy {
+            vram_reserve_bytes: 0,
+            ..ResourcePolicy::default()
+        };
+        let request = PlacementRequest {
+            policy: PlacementPolicy::GpuPreferred,
+            ..PlacementRequest::default()
+        };
+        let error = super::admit_gpu_placement(&request, &hardware, 0, 100, &policy).unwrap_err();
+        assert!(error.to_string().contains("device=first"));
+        let cpu = PlacementRequest {
+            policy: PlacementPolicy::CpuOnly,
+            ..request
+        };
+        assert!(super::admit_gpu_placement(&cpu, &hardware, 0, 100, &policy).is_ok());
+    }
 
     fn temporary_root(label: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(

@@ -418,6 +418,7 @@ dependencies = [
  "oid-llama-cpp-adapter",
  "oid-model-runner",
  "oid-shared",
+ "rustix",
  "serde_json",
  "sysinfo",
 ]

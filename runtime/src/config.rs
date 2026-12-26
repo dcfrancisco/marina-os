@@ -53,6 +53,16 @@ pub struct PlacementConfig {
     pub gpu_layers: Option<u32>,
 }
 
+impl From<PlacementConfig> for oid_model_runner::PlacementRequest {
+    fn from(config: PlacementConfig) -> Self {
+        Self {
+            policy: config.policy,
+            backend: config.backend,
+            gpu_layers: config.gpu_layers,
+        }
+    }
+}
+
 /// Load placement controls from the normal Talvik environment/YAML boundary.
 ///
 /// Environment variables take precedence over `placement_policy`,

@@ -112,6 +112,16 @@ pub struct ToolSupport {
     pub reason: String,
 }
 
+/// Placement controls exposed by the active backend.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BackendMemoryCapabilities {
+    /// Stable backend identifier.
+    pub id: String,
+    /// The adapter build can request a static GPU layer limit at model load.
+    /// This does not establish that the host has a usable GPU.
+    pub static_gpu_layer_limit: bool,
+}
+
 /// Common interface implemented by every local or remote inference backend.
 ///
 /// The runtime owns orchestration and policy. Implementations own only the
@@ -119,6 +129,10 @@ pub struct ToolSupport {
 pub trait Backend: Send + Sync {
     /// Return stable backend metadata.
     fn descriptor(&self) -> BackendDescriptor;
+    /// Report placement controls exposed by this adapter, if known.
+    fn memory_capabilities(&self) -> Option<BackendMemoryCapabilities> {
+        None
+    }
     /// Initialize the backend process or provider connection.
     ///
     /// # Errors
@@ -391,6 +405,16 @@ impl BackendManager {
             .lock()
             .ok()
             .and_then(|state| state.active.clone())
+    }
+
+    /// Inspect placement controls through the active backend.
+    #[must_use]
+    pub fn memory_capabilities(&self) -> Option<BackendMemoryCapabilities> {
+        let state = self.state.lock().ok()?;
+        state
+            .backends
+            .get(state.active.as_deref()?)?
+            .memory_capabilities()
     }
 
     /// Return backend health.

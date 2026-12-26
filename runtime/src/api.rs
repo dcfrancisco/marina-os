@@ -3,11 +3,41 @@
 use crate::generation::{GenerationRequest, GenerationStream};
 use crate::{
     backends::{BackendHealth, BackendSummary, EmbeddingsRequest, EmbeddingsResult, ToolSupport},
-    hardware::HardwareSnapshot,
+    hardware::{HardwareSnapshot, ModelStorageCapacity},
     models::ModelMetadata,
     RuntimeStatus,
 };
 use oid_shared::{EventBus, RuntimeEvent};
+
+/// Configured RAM and dedicated VRAM controls used by admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemoryBudgets {
+    /// Aggregate host RAM budget in bytes.
+    pub host_bytes: Option<u64>,
+    /// Dedicated VRAM budget in bytes.
+    pub dedicated_vram_bytes: Option<u64>,
+    /// Host safety margin in bytes.
+    pub host_reserve_bytes: u64,
+    /// Dedicated VRAM safety margin in bytes.
+    pub vram_reserve_bytes: u64,
+    /// Estimated model load peak as a percentage of the registered size.
+    pub load_peak_percent: u64,
+}
+
+/// Runtime resource diagnostics. Storage capacity is never inference memory.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ResourceInventory {
+    /// Host RAM and initialized device inventory from one observation.
+    pub hardware: HardwareSnapshot,
+    /// Filesystem capacity for the model-store directory, when known.
+    pub model_storage: Option<ModelStorageCapacity>,
+    /// RAM and VRAM controls when the service owns admission.
+    pub budgets: Option<MemoryBudgets>,
+    /// Configured placement, when available.
+    pub placement: Option<oid_model_runner::PlacementRequest>,
+    /// Active backend and the placement controls it exposes.
+    pub backend: Option<crate::backends::BackendMemoryCapabilities>,
+}
 
 /// Deterministic service data used by clients such as the Phase 2 console.
 #[derive(Clone, Debug, PartialEq)]
@@ -203,6 +233,13 @@ pub trait RuntimeService: Send + Sync {
     }
     /// Return normalized hardware information.
     fn hardware(&self) -> HardwareSnapshot;
+    /// Return resource diagnostics without loading models.
+    fn resource_inventory(&self) -> ResourceInventory {
+        ResourceInventory {
+            hardware: self.hardware(),
+            ..ResourceInventory::default()
+        }
+    }
     /// Return an event publisher handle.
     fn event_bus(&self) -> EventBus;
     /// Publish a command lifecycle sequence and return mock output.

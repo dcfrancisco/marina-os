@@ -136,27 +136,34 @@ impl LlamaCppModelRunner {
             .collect()
     }
 
-    fn select_backend(request: &LoadModelRequest) -> Result<ExecutionBackend, ModelRunnerError> {
-        if request.placement.policy == PlacementPolicy::GpuRequired
-            && request.placement.gpu_layers == Some(0)
-        {
+    /// Plan load placement from the same device ordering used by the native loader.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for contradictory GPU requirements or unavailable
+    /// required backends.
+    pub fn planned_backend(
+        placement: &oid_model_runner::PlacementRequest,
+        devices: &[DeviceCapability],
+    ) -> Result<ExecutionBackend, ModelRunnerError> {
+        if placement.policy == PlacementPolicy::GpuRequired && placement.gpu_layers == Some(0) {
             return Err(ModelRunnerError::InvalidRequest(
                 "GPU-required placement cannot request zero GPU layers".to_owned(),
             ));
         }
-        if request.placement.policy == PlacementPolicy::CpuOnly
-            || request.placement.backend == ExecutionBackend::Cpu
+        if placement.policy == PlacementPolicy::CpuOnly
+            || placement.backend == ExecutionBackend::Cpu
         {
             return Ok(ExecutionBackend::Cpu);
         }
-        let available: Vec<_> = native::devices()
-            .into_iter()
-            .filter(|device| device.backend != native::NativeBackend::Cpu)
-            .map(|device| Self::execution_backend(device.backend))
+        let available: Vec<_> = devices
+            .iter()
+            .filter(|device| device.available && device.backend != ExecutionBackend::Cpu)
+            .map(|device| device.backend)
             .collect();
         Self::choose_backend(
-            request.placement.policy,
-            request.placement.backend,
+            placement.policy,
+            placement.backend,
             &available,
             &Self::qualified_backends(),
         )
@@ -253,7 +260,7 @@ impl ModelRunner for LlamaCppModelRunner {
             })?;
         }
         let started = Instant::now();
-        let selected = match Self::select_backend(&request) {
+        let selected = match Self::planned_backend(&request.placement, &Self::devices()) {
             Ok(selected) => selected,
             Err(error) => {
                 if models.is_empty() {

@@ -57,6 +57,13 @@ impl LlamaCppAdapter {
 }
 
 impl Backend for LlamaCppAdapter {
+    fn memory_capabilities(&self) -> Option<crate::backends::BackendMemoryCapabilities> {
+        Some(crate::backends::BackendMemoryCapabilities {
+            id: self.descriptor().id,
+            static_gpu_layer_limit: Self::native_available(),
+        })
+    }
+
     fn descriptor(&self) -> BackendDescriptor {
         BackendDescriptor {
             id: "llama.cpp".to_owned(),
@@ -117,11 +124,7 @@ impl Backend for LlamaCppAdapter {
                             "invalid placement configuration: {error}"
                         ))
                     })?;
-                    oid_model_runner::PlacementRequest {
-                        policy: placement.policy,
-                        backend: placement.backend,
-                        gpu_layers: placement.gpu_layers,
-                    }
+                    placement.into()
                 },
             })
             .map_err(|error| RuntimeError::NativeBackend(error.to_string()))?;

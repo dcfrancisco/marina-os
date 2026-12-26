@@ -20,6 +20,7 @@ client cancellation. Chunked request bodies and HTTP pipelining are not qualifie
 |---|---|---|
 | `GET /healthz`, `/readyz` | Process health versus current model-residency readiness | Local service checks |
 | `GET /v1/version` | Build identity | Local installed build checks |
+| `GET /v1/resources` | Host RAM, native devices, model-store filesystem capacity, configured admission budgets and placement controls; requires `models:read` | Source fixtures; target hardware and packaged qualification open |
 | `GET /v1/models` | Registered model list, default/residency/memory hints | Official Python SDK discovery |
 | `POST /v1/chat/completions` | Text and inline image messages; stream or JSON; model-dependent tools | Native API suite and Python SDK |
 | `POST /v1/completions` | Legacy text generation, stream or JSON | Python SDK |
@@ -36,6 +37,29 @@ Implemented routes without listed live client evidence are not promoted to the
 qualified client contract. Responses storage/retrieval, hosted tools, model
 creation/download parity, audio and other unlisted OpenAI surfaces are outside
 this candidate. Use Chat Completions for coding-assistant tool calls.
+
+## Resource inventory
+
+`GET /v1/resources` is a Talvik diagnostic. Host RAM and each accelerator
+memory pool are reported separately. A shared accelerator uses the host pool.
+Unknown values are JSON `null`, including when the native runtime has no
+capacity observation. Reported zero free bytes indicate exhaustion.
+
+On Linux, `model_storage` describes the filesystem of the configured model
+directory, or the primary Talvik model directory when unconfigured. It reports
+filesystem capacity available to the service user. `nvme_detected` is true
+only for positively identified direct Linux NVMe backing. A false value also
+covers unresolved backing, including layered volumes. The diagnostic does not
+read model contents or disclose filesystem paths.
+
+The budget fields reflect `TALVIK_MEMORY_BUDGET_BYTES`,
+`TALVIK_GPU_MEMORY_BUDGET_BYTES`, `TALVIK_SAFETY_MARGIN_BYTES`,
+`TALVIK_VRAM_RESERVE_BYTES` and `TALVIK_LOAD_PEAK_PERCENT`. The backend flags
+describe controls available through the adapter. Configured placement and an
+available device do not establish actual placement. Use `/api/ps` for
+resident-model placement and available model-level figures. Native weight size
+and registry estimates can differ from physical RAM and VRAM allocations.
+Filesystem space never offsets a RAM or VRAM requirement.
 
 ## Generation and streaming
 

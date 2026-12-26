@@ -325,6 +325,16 @@ fn handle(
             200,
             json!({"version": env!("CARGO_PKG_VERSION")}),
         ),
+        ("GET", "/v1/resources") => {
+            if !scope_allowed(&identity, auth::MODELS_READ) {
+                return respond_scope_error(&mut stream, auth::MODELS_READ);
+            }
+            respond_json(
+                &mut stream,
+                200,
+                resource_inventory_json(runtime.resource_inventory()),
+            )
+        }
         ("GET", "/v1/models") => {
             if !scope_allowed(&identity, auth::MODELS_READ) {
                 return respond_scope_error(&mut stream, auth::MODELS_READ);
@@ -578,6 +588,56 @@ fn compatibility_tags(runtime: &dyn RuntimeService) -> Value {
         })
         .collect::<Vec<_>>();
     json!({"models": models})
+}
+
+fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Value {
+    let host = inventory.hardware.host_memory();
+    let accelerators = inventory
+        .hardware
+        .accelerator_devices
+        .iter()
+        .filter(|device| device.backend != oid_runtime::ExecutionBackend::Cpu)
+        .map(|device| {
+            json!({
+                    "backend": device.backend.as_str(),
+                    "device": device.name,
+                    "compiled": device.compiled,
+                    "available": device.available,
+                    "shared_memory": device.shared_memory,
+                    "total_bytes": device.total_memory_bytes,
+                    "available_bytes": device.free_memory_bytes
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "host_ram": {
+            "total_bytes": host.total_bytes,
+            "available_bytes": host.available_bytes,
+            "process_resident_bytes": inventory.hardware.process_memory_bytes
+        },
+        "accelerators": accelerators,
+        "model_storage": inventory.model_storage.map(|storage| json!({
+            "total_bytes": storage.capacity.total_bytes,
+            "available_bytes": storage.capacity.available_bytes,
+            "nvme_detected": storage.nvme_detected
+        })),
+        "budgets": inventory.budgets.map(|budgets| json!({
+            "host_bytes": budgets.host_bytes,
+            "dedicated_vram_bytes": budgets.dedicated_vram_bytes,
+            "host_reserve_bytes": budgets.host_reserve_bytes,
+            "vram_reserve_bytes": budgets.vram_reserve_bytes,
+            "load_peak_percent": budgets.load_peak_percent
+        })),
+        "placement": inventory.placement.map(|placement| json!({
+            "policy": placement.policy.as_str(),
+            "backend": placement.backend.as_str(),
+            "gpu_layers_requested": placement.gpu_layers
+        })),
+        "backend": inventory.backend.map(|backend| json!({
+            "id": backend.id,
+            "static_gpu_layer_limit": backend.static_gpu_layer_limit
+        }))
+    })
 }
 
 fn compatibility_ps(runtime: &dyn RuntimeService) -> Value {
@@ -4574,6 +4634,25 @@ fn unique_request_id() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resource_inventory_preserves_unknown_ram_and_exhausted_storage() {
+        let inventory = oid_runtime::api::ResourceInventory {
+            model_storage: Some(oid_runtime::hardware::ModelStorageCapacity {
+                capacity: oid_runtime::hardware::MemoryCapacity {
+                    total_bytes: Some(1024),
+                    available_bytes: Some(0),
+                },
+                nvme_detected: true,
+            }),
+            ..Default::default()
+        };
+        let response = super::resource_inventory_json(inventory);
+        assert!(response["host_ram"]["available_bytes"].is_null());
+        assert_eq!(response["model_storage"]["available_bytes"], 0);
+        assert_eq!(response["model_storage"]["nvme_detected"], true);
+        assert!(response["budgets"].is_null());
+    }
+
     #[test]
     fn storage_diagnostics_preserve_unknown_memory_and_invalid_artifacts() {
         let path =

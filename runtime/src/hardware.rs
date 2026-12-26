@@ -4,6 +4,79 @@ use oid_model_runner::DeviceCapability;
 use oid_shared::{EventBus, RuntimeEvent};
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
+
+/// Capacity and currently available bytes for one resource pool.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MemoryCapacity {
+    /// Total pool capacity when reported.
+    pub total_bytes: Option<u64>,
+    /// Available capacity when reported, including an observed zero.
+    pub available_bytes: Option<u64>,
+}
+
+/// Filesystem capacity for the configured model store.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModelStorageCapacity {
+    /// Filesystem capacity available to this caller.
+    pub capacity: MemoryCapacity,
+    /// Whether sysfs positively identifies the direct backing device as `NVMe`.
+    pub nvme_detected: bool,
+}
+
+impl HardwareSnapshot {
+    /// Host memory is the authoritative pool for CPU and shared accelerators.
+    #[must_use]
+    pub const fn host_memory(&self) -> MemoryCapacity {
+        MemoryCapacity {
+            total_bytes: self.installed_ram_bytes,
+            available_bytes: self.available_ram_bytes,
+        }
+    }
+}
+
+/// Inspect only the supplied model-store directory, without opening artifacts.
+/// On Linux, `NVMe` identification is limited to direct sysfs block ancestry.
+#[must_use]
+pub fn model_storage_capacity(path: &Path) -> Option<ModelStorageCapacity> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{major, minor, stat, statvfs, FileType};
+        let metadata = stat(path).ok()?;
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::Directory {
+            return None;
+        }
+        let stats = statvfs(path).ok()?;
+        let device = format!(
+            "/sys/dev/block/{}:{}",
+            major(metadata.st_dev),
+            minor(metadata.st_dev)
+        );
+        let nvme_detected = fs::canonicalize(device).is_ok_and(|path| {
+            path.components()
+                .any(|component| component.as_os_str() == "nvme")
+        });
+        Some(ModelStorageCapacity {
+            capacity: filesystem_capacity(stats.f_frsize, stats.f_blocks, stats.f_bavail),
+            nvme_detected,
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn filesystem_capacity(block_bytes: u64, total: u64, available: u64) -> MemoryCapacity {
+    MemoryCapacity {
+        total_bytes: block_bytes.checked_mul(total).filter(|_| block_bytes > 0),
+        available_bytes: block_bytes
+            .checked_mul(available)
+            .filter(|_| block_bytes > 0 && available <= total),
+    }
+}
 
 /// Normalized hardware inventory exposed to runtime clients.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -186,7 +259,7 @@ fn detect_snapshot() -> HardwareSnapshot {
 }
 
 fn process_memory_bytes() -> Option<u64> {
-    let mut system = sysinfo::System::new_all();
+    let mut system = sysinfo::System::new();
     let pid = sysinfo::get_current_pid().ok()?;
     system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
     system
@@ -347,6 +420,26 @@ fn simd_capabilities() -> Vec<String> {
 mod tests {
     use super::HardwareService;
     use oid_shared::EventBus;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn filesystem_capacity_distinguishes_zero_available_from_unknown() {
+        let capacity = super::filesystem_capacity(4096, 2, 0);
+        assert_eq!(capacity.total_bytes, Some(8192));
+        assert_eq!(capacity.available_bytes, Some(0));
+        assert_eq!(super::filesystem_capacity(4096, 2, 3).available_bytes, None);
+        assert_eq!(super::filesystem_capacity(u64::MAX, 2, 2).total_bytes, None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn model_storage_probe_reports_the_filesystem_of_a_directory() {
+        let directory = std::env::temp_dir();
+        let storage = super::model_storage_capacity(&directory).expect("temporary filesystem");
+        assert!(storage.capacity.total_bytes.is_some());
+        assert!(storage.capacity.available_bytes.is_some());
+        assert!(super::model_storage_capacity(std::path::Path::new("/proc/self/status")).is_none());
+    }
 
     #[test]
     fn suitability_requires_memory_and_backend_evidence() {
