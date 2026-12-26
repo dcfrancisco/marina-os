@@ -54,6 +54,46 @@ impl LlamaCppAdapter {
             values.remove(request_id);
         }
     }
+
+    fn load_configured(
+        &self,
+        model: &ModelMetadata,
+        placement: &oid_model_runner::PlacementRequest,
+        execution: oid_model_runner::execution_config::ExecutionSettings,
+        device: Option<&str>,
+    ) -> Result<LoadedModel, RuntimeError> {
+        let model_id = ModelId::new(model.id.clone())
+            .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
+        let path = ModelPath::new(model.location.clone())
+            .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
+        let vision_projector_path = model
+            .vision_projector_location
+            .as_ref()
+            .map(|location| ModelPath::new(location.clone()))
+            .transpose()
+            .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
+        let loaded = self
+            .runner
+            .load_configured(
+                LoadModelRequest {
+                    model_id,
+                    path,
+                    vision_projector_path,
+                    placement: placement.clone(),
+                },
+                execution,
+                device,
+            )
+            .map_err(|error| RuntimeError::NativeBackend(error.to_string()))?;
+        Ok(LoadedModel {
+            model_id: loaded.model_id.to_string(),
+            memory_bytes: loaded.memory_bytes.unwrap_or_default(),
+            host_memory_bytes: loaded.host_memory_bytes,
+            gpu_memory_bytes: loaded.gpu_memory_bytes,
+            placement: Some(loaded.placement),
+            load_duration_ms: loaded.load_time.map(|duration| duration.as_millis()),
+        })
+    }
 }
 
 impl Backend for LlamaCppAdapter {
@@ -113,33 +153,20 @@ impl Backend for LlamaCppAdapter {
         model: &ModelMetadata,
         placement: &oid_model_runner::PlacementRequest,
     ) -> Result<LoadedModel, RuntimeError> {
-        let model_id = ModelId::new(model.id.clone())
-            .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
-        let path = ModelPath::new(model.location.clone())
-            .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
-        let vision_projector_path = model
-            .vision_projector_location
-            .as_ref()
-            .map(|location| ModelPath::new(location.clone()))
-            .transpose()
-            .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
-        let loaded = self
-            .runner
-            .load(LoadModelRequest {
-                model_id,
-                path,
-                vision_projector_path,
-                placement: placement.clone(),
-            })
-            .map_err(|error| RuntimeError::NativeBackend(error.to_string()))?;
-        Ok(LoadedModel {
-            model_id: loaded.model_id.to_string(),
-            memory_bytes: loaded.memory_bytes.unwrap_or_default(),
-            host_memory_bytes: loaded.host_memory_bytes,
-            gpu_memory_bytes: loaded.gpu_memory_bytes,
-            placement: Some(loaded.placement),
-            load_duration_ms: loaded.load_time.map(|duration| duration.as_millis()),
-        })
+        self.load_configured(
+            model,
+            placement,
+            oid_model_runner::execution_config::current_execution_settings(),
+            None,
+        )
+    }
+
+    fn load_model_with_execution(
+        &self,
+        model: &ModelMetadata,
+        plan: &crate::api::ExecutionConfiguration,
+    ) -> Result<LoadedModel, RuntimeError> {
+        self.load_configured(model, &plan.selected, plan.settings, plan.device.as_deref())
     }
 
     fn unload_model(&self, model_id: &str) -> Result<(), RuntimeError> {

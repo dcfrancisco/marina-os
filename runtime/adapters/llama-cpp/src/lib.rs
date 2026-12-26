@@ -158,7 +158,9 @@ impl LlamaCppModelRunner {
         }
         let available: Vec<_> = devices
             .iter()
-            .filter(|device| device.available && device.backend != ExecutionBackend::Cpu)
+            .filter(|device| {
+                device.compiled && device.available && device.backend != ExecutionBackend::Cpu
+            })
             .map(|device| device.backend)
             .collect();
         Self::choose_backend(
@@ -214,9 +216,19 @@ impl LlamaCppModelRunner {
     }
 }
 
-impl ModelRunner for LlamaCppModelRunner {
+impl LlamaCppModelRunner {
+    /// Load with context settings and GPU identity captured at admission.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if loading fails or required placement is unavailable.
     #[allow(clippy::too_many_lines)]
-    fn load(&self, request: LoadModelRequest) -> Result<LoadedModel, ModelRunnerError> {
+    pub fn load_configured(
+        &self,
+        request: LoadModelRequest,
+        execution: oid_model_runner::execution_config::ExecutionSettings,
+        expected_device: Option<&str>,
+    ) -> Result<LoadedModel, ModelRunnerError> {
         if !native::is_available() {
             return Err(Self::unavailable());
         }
@@ -286,13 +298,15 @@ impl ModelRunner for LlamaCppModelRunner {
                 .unwrap_or(u32::try_from(i32::MAX).unwrap_or(u32::MAX))
         };
         let selected_native = Self::native_backend(selected).unwrap_or(native::NativeBackend::Cpu);
-        let first_load = native::load_model(
+        let first_load = native::load_model_configured(
             request.path.as_str(),
             projector_path,
             native::NativeLoadOptions {
                 backend: selected_native,
                 gpu_layers: requested_layers,
             },
+            execution,
+            expected_device.filter(|_| selected != ExecutionBackend::Cpu),
         );
         let mut fallback_reason = (selected == ExecutionBackend::Cpu
             && (request.placement.policy == PlacementPolicy::GpuPreferred
@@ -307,13 +321,15 @@ impl ModelRunner for LlamaCppModelRunner {
                     && request.placement.policy != PlacementPolicy::GpuRequired =>
             {
                 fallback_reason = Some(error);
-                native::load_model(
+                native::load_model_configured(
                     request.path.as_str(),
                     projector_path,
                     native::NativeLoadOptions {
                         backend: native::NativeBackend::Cpu,
                         gpu_layers: 0,
                     },
+                    execution,
+                    None,
                 )
             }
             result => result,
@@ -377,6 +393,16 @@ impl ModelRunner for LlamaCppModelRunner {
             gpu_memory_bytes: None,
             placement,
         })
+    }
+}
+
+impl ModelRunner for LlamaCppModelRunner {
+    fn load(&self, request: LoadModelRequest) -> Result<LoadedModel, ModelRunnerError> {
+        self.load_configured(
+            request,
+            oid_model_runner::execution_config::current_execution_settings(),
+            None,
+        )
     }
 
     #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]

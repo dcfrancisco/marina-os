@@ -116,6 +116,33 @@ pub struct PlacementRecommendation {
     pub adaptive_fallback_enabled: bool,
     /// Model evidence, when available for this plan.
     pub model: Option<ModelPlacementEvidence>,
+    /// Live execution validation. Preview settings are never replayed on load.
+    pub execution: Option<ExecutionConfiguration>,
+    /// Why a preview could not produce an executable configuration.
+    pub execution_rejection: Option<String>,
+}
+
+/// Execution settings evaluated against current hardware and admission policy.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExecutionConfiguration {
+    /// Operator request before any permitted fallback.
+    pub requested: oid_model_runner::PlacementRequest,
+    /// Frozen request passed to the backend.
+    pub selected: oid_model_runner::PlacementRequest,
+    /// Accelerator identity checked at load, when applicable.
+    pub device: Option<String>,
+    /// Settings used for contexts created for the model.
+    pub settings: oid_model_runner::execution_config::ExecutionSettings,
+    /// Context reserved at load without changing any generation request.
+    pub preflight_context_tokens: u32,
+    /// Configured host RAM ceiling.
+    pub host_budget_bytes: Option<u64>,
+    /// Configured dedicated VRAM ceiling.
+    pub vram_budget_bytes: Option<u64>,
+    /// Alternatives considered in deterministic order.
+    pub decisions: Vec<PlacementCandidate>,
+    /// Reason a policy-authorized CPU fallback was selected.
+    pub fallback_reason: Option<String>,
 }
 
 /// Deterministic service data used by clients such as the Phase 2 console.
@@ -331,6 +358,10 @@ pub trait RuntimeService: Send + Sync {
         Err(oid_shared::RuntimeError::NotImplemented(
             "placement recommendation",
         ))
+    }
+    /// Configuration committed for a resident model, when supported by its adapter.
+    fn applied_execution(&self, _id: &str) -> Option<ExecutionConfiguration> {
+        None
     }
     /// Return an event publisher handle.
     fn event_bus(&self) -> EventBus;

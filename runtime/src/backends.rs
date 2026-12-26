@@ -171,6 +171,18 @@ pub trait Backend: Send + Sync {
     ) -> Result<LoadedModel, RuntimeError> {
         self.load_model(model)
     }
+    /// Load with runtime-admitted device and context settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend cannot load the model.
+    fn load_model_with_execution(
+        &self,
+        model: &ModelMetadata,
+        plan: &crate::api::ExecutionConfiguration,
+    ) -> Result<LoadedModel, RuntimeError> {
+        self.load_model_with_placement(model, &plan.selected)
+    }
     /// Unload a model by runtime model identifier.
     ///
     /// # Errors
@@ -458,6 +470,28 @@ impl BackendManager {
         placement: &oid_model_runner::PlacementRequest,
     ) -> Result<LoadedModel, RuntimeError> {
         self.load_model_inner(model, Some(placement))
+    }
+
+    /// Pass a current admitted configuration to the active backend.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no backend is active or loading fails.
+    pub fn load_model_with_execution(
+        &self,
+        model: &ModelMetadata,
+        plan: &crate::api::ExecutionConfiguration,
+    ) -> Result<LoadedModel, RuntimeError> {
+        let state = self.lock_state()?;
+        let id = state
+            .active
+            .as_deref()
+            .ok_or_else(|| RuntimeError::BackendNotEnabled("<active>".to_owned()))?;
+        state
+            .backends
+            .get(id)
+            .ok_or_else(|| RuntimeError::BackendNotFound(id.to_owned()))?
+            .load_model_with_execution(model, plan)
     }
 
     fn load_model_inner(

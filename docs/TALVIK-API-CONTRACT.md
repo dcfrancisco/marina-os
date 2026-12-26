@@ -109,6 +109,21 @@ limit, and bounded recovery. The opt-in GPU check uses conservative context
 and overhead estimates in its device envelope. A fallback appears in
 existing placement diagnostics with the admission reason.
 
+The placement route includes an additive `validated_execution_preview` or
+`execution_rejection`. The preview shows the live selection, alternatives
+considered, and the ceilings used. Each actual load validates a fresh plan.
+Automatic GPU requests can advance through the existing ordered eligible
+backends after a resource rejection. An explicit GPU backend never changes to
+another GPU backend. GPU-required policy forbids CPU fallback.
+
+For resident models, `/api/ps` includes `execution_configuration` with separate
+`validated`, `applied` and `observed` values. Talvik freezes worker settings
+and the text prompt batch ceiling at load. Text contexts clamp the physical
+batch to context capacity and keep the default 512-token upper bound.
+`TALVIK_MAX_PROMPT_BATCH_TOKENS` can set a lower ceiling. An invalid ceiling
+uses one token. The batch setting leaves the requested context and output
+parameters intact. Measured offloaded layers and VRAM remain nullable.
+
 ## Generation and streaming
 
 Specify an installed `model` ID. Chat Completions accepts `messages`, `stream`,

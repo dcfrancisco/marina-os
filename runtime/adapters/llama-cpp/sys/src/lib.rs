@@ -547,7 +547,7 @@ fn invalidate_context(context: &mut Option<PersistentContext>) {
     }
 }
 
-#[cfg(native_llama_cpp)]
+#[cfg(all(native_llama_cpp, test))]
 fn inference_threads() -> i32 {
     i32::try_from(oid_model_runner::execution_config::current_thread_plan().threads)
         .unwrap_or(i32::MAX)
@@ -683,6 +683,8 @@ pub fn system_info() -> Option<String> {
 /// A loaded native model handle.
 #[derive(Debug)]
 pub struct NativeModel {
+    #[cfg(native_llama_cpp)]
+    execution: oid_model_runner::execution_config::ExecutionSettings,
     profile: oid_model_runner::ModelProfile,
     #[cfg(native_llama_cpp)]
     context: Mutex<Option<PersistentContext>>,
@@ -1372,7 +1374,7 @@ impl NativeModel {
             params.n_ubatch = params.n_batch;
             params.pooling_type = 0; // LLAMA_POOLING_TYPE_NONE
             params.embeddings = true;
-            let threads = inference_threads();
+            let threads = i32::try_from(self.execution.workers.threads).unwrap_or(i32::MAX);
             params.n_threads = threads;
             params.n_threads_batch = threads;
             let context = ffi::llama_init_from_model(self.pointer, params);
@@ -1792,7 +1794,11 @@ impl NativeModel {
             } else {
                 context_size
             };
-            let physical_batch = allocated_context_size.min(512);
+            let physical_batch = if images.is_empty() {
+                self.execution.prompt_batch(allocated_context_size)
+            } else {
+                allocated_context_size.min(512)
+            };
             let mut persistent = self
                 .context
                 .lock()
@@ -1876,7 +1882,7 @@ impl NativeModel {
                 if let Some(cached) = persistent.take() {
                     drop(cached);
                 }
-                let threads = inference_threads();
+                let threads = i32::try_from(self.execution.workers.threads).unwrap_or(i32::MAX);
                 let mut context_params = ContextParams {
                     n_ctx: allocated_context_size,
                     // Keep graph reservation bounded. Prompts larger than this
@@ -2230,6 +2236,23 @@ impl NativeModel {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
+    #[test]
+    fn stale_or_ambiguous_device_evidence_cannot_be_replayed() {
+        assert!(super::admitted_device_matches(
+            ["CUDA0", "CUDA1"].into_iter(),
+            "CUDA0"
+        ));
+        assert!(!super::admitted_device_matches(
+            ["CUDA1", "CUDA0"].into_iter(),
+            "CUDA0"
+        ));
+        assert!(!super::admitted_device_matches(
+            ["CUDA0", "CUDA0"].into_iter(),
+            "CUDA0"
+        ));
+        assert!(!super::admitted_device_matches(std::iter::empty(), "CUDA0"));
+    }
+
     #[test]
     fn device_memory_distinguishes_exhausted_partial_and_unreported_pools() {
         use super::{device_shared_memory, reported_device_memory, NativeBackend};
@@ -3555,6 +3578,38 @@ fn known_accelerator_use(backend: NativeBackend, gpu_layers: u32) -> Option<bool
     (backend == NativeBackend::Cpu || gpu_layers == 0).then_some(false)
 }
 
+#[cfg(any(native_llama_cpp, test))]
+fn admitted_device_matches<'a>(mut devices: impl Iterator<Item = &'a str>, expected: &str) -> bool {
+    devices.next() == Some(expected) && !devices.any(|device| device == expected)
+}
+
+#[cfg(native_llama_cpp)]
+fn select_load_device(
+    devices: &[(usize, NativeDevice)],
+    backend: NativeBackend,
+    expected: Option<&str>,
+) -> Result<usize, String> {
+    let matching = || {
+        devices
+            .iter()
+            .filter(|(_, device)| device.backend == backend)
+    };
+    if expected.is_some_and(|expected| {
+        !admitted_device_matches(matching().map(|(_, device)| device.name.as_str()), expected)
+    }) {
+        return Err("admitted GPU changed or is ambiguous; refresh the execution plan".to_owned());
+    }
+    devices
+        .iter()
+        .position(|(_, device)| device.backend == backend)
+        .ok_or_else(|| {
+            format!(
+                "requested {} backend is not compiled, initialized, and usable",
+                backend.as_str()
+            )
+        })
+}
+
 /// Load a GGUF file using `llama_model_load_from_file`.
 ///
 /// # Errors
@@ -3566,30 +3621,39 @@ pub fn load_model(
     projector_path: Option<&str>,
     options: NativeLoadOptions,
 ) -> Result<NativeModel, String> {
+    load_model_configured(
+        path,
+        projector_path,
+        options,
+        oid_model_runner::execution_config::current_execution_settings(),
+        None,
+    )
+}
+
+/// Load using the admitted context settings and an optional required GPU identity.
+///
+/// # Errors
+///
+/// Returns an error if the device no longer matches or native loading fails.
+pub fn load_model_configured(
+    path: &str,
+    projector_path: Option<&str>,
+    options: NativeLoadOptions,
+    execution: oid_model_runner::execution_config::ExecutionSettings,
+    expected_device: Option<&str>,
+) -> Result<NativeModel, String> {
     #[cfg(native_llama_cpp)]
     unsafe {
         let path = CString::new(path).map_err(|_| "model path contains NUL".to_owned())?;
         let available = indexed_devices();
-        let selected = available
-            .iter()
-            .position(|(_, device)| device.backend == options.backend);
-        if selected.is_none() {
-            return Err(format!(
-                "requested {} backend is not compiled, initialized, and usable",
-                options.backend.as_str()
-            ));
-        }
+        let selected = select_load_device(&available, options.backend, expected_device)?;
+        let mut native_devices = [
+            ffi::ggml_backend_dev_get(available[selected].0),
+            std::ptr::null_mut::<c_void>(),
+        ];
         let mut params = ffi::llama_model_default_params();
         params.n_gpu_layers = i32::try_from(options.gpu_layers).unwrap_or(i32::MAX);
-        let mut native_devices = selected.map(|index| {
-            vec![
-                ffi::ggml_backend_dev_get(available[index].0),
-                std::ptr::null_mut::<c_void>(),
-            ]
-        });
-        if let Some(native_devices) = native_devices.as_mut() {
-            params.devices = native_devices.as_mut_ptr();
-        }
+        params.devices = native_devices.as_mut_ptr();
         let pointer = ffi::llama_model_load_from_file(path.as_ptr(), params);
         if pointer.is_null() {
             return Err("llama.cpp rejected the model".to_owned());
@@ -3604,7 +3668,7 @@ pub fn load_model(
                 current: AtomicPtr::new(std::ptr::null_mut()),
             });
             let mut params = mtmd_ffi::mtmd_context_params_default();
-            params.n_threads = inference_threads();
+            params.n_threads = i32::try_from(execution.workers.threads).unwrap_or(i32::MAX);
             params.eval_callback = Some(mtmd_eval_callback);
             params.eval_callback_data = std::ptr::from_ref(&*relay).cast_mut().cast();
             let context = mtmd_ffi::mtmd_init_from_file(projector_path.as_ptr(), pointer, params);
@@ -3627,13 +3691,14 @@ pub fn load_model(
             return Err("this build does not include llama.cpp MTMD support".to_owned());
         }
         let memory_bytes = ffi::llama_model_size(pointer.cast_const());
-        let device = selected.map(|index| available[index].1.name.clone());
+        let device = &available[selected].1.name;
         #[cfg(native_mtmd)]
         let vision = mtmd.is_some();
         #[cfg(not(native_mtmd))]
         let vision = false;
         let profile = inspect_loaded_profile(pointer.cast_const(), vision);
         Ok(NativeModel {
+            execution,
             profile,
             context: Mutex::new(None),
             #[cfg(native_mtmd)]
@@ -3648,7 +3713,7 @@ pub fn load_model(
                 } else {
                     options.backend
                 },
-                device: (options.gpu_layers > 0).then_some(device).flatten(),
+                device: (options.gpu_layers > 0).then(|| device.clone()),
                 requested_gpu_layers: options.gpu_layers,
                 // The pinned API exposes device count, but not a reliable
                 // layer count. Keep this unknown instead of echoing the
@@ -3660,7 +3725,7 @@ pub fn load_model(
     }
     #[cfg(not(native_llama_cpp))]
     {
-        let _ = (path, projector_path, options);
+        let _ = (path, projector_path, options, execution, expected_device);
         Err("native llama.cpp is unavailable".to_owned())
     }
 }

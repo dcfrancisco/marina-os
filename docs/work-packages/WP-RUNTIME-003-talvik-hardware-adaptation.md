@@ -78,3 +78,38 @@ environments. Preserve exact `b12060` confirmation, native embeddings and
 packaged SDK checks, CAP-042 tier transfer and recovery, GPU container smoke
 qualification and independent MarinaOS M0 acceptance. Hardware discovery
 does not install software, acquire models or modify system settings.
+
+## Executable configuration
+
+Load admission constructs a fresh execution configuration from current host
+and device observations, the existing weight and context reservations, and
+operator policy. It resolves an automatic GPU request to a concrete eligible
+backend and checks the first device that the native loader will use. If that
+route fails admission, Talvik can try the next eligible backend in the
+existing order. Explicit GPU backend choices stay within the chosen family.
+Existing policy governs CPU fallback after resource or native-load failure.
+
+The same configuration is passed to the native adapter. The adapter checks
+the selected device again before FFI loading; a changed or ambiguous device
+cannot receive the old plan. Context creation uses the captured worker
+settings and the text physical batch ceiling. The ceiling is bounded by the
+existing 512-token native limit and actual allocated context, with an optional
+enforced lower limit. Embedding and vision keep their existing batch behavior.
+No new llama.cpp symbols or unverified offload controls are used.
+
+Placement previews and diagnostic machine profiles are never replayed.
+Revalidation uses live evidence on each load, and resident configurations
+are discarded on unload. Profile schema 2 records the portable batch default
+separately from operator settings and replaces an older profile on the next
+daemon capture. Resident API diagnostics separate the validated
+settings, the settings used after fallback, and observed backend allocations.
+Model identity, quantization, requested context and quality settings are
+preserved. Native execution, target performance, exact `b12060` confirmation,
+embeddings and packaged SDKs, full CAP-042 transfer and recovery, GPU container
+qualification and independent MarinaOS M0 acceptance remain open.
+
+Fifty-one locked offline checks passed, covering legacy CPU, discrete and shared-device selection,
+driver absence, constrained memory, explicit overrides, stale device and
+profile evidence, fallback, eviction, residency and compatibility response
+shape. Strict scoped Clippy, formatting and diff checks passed. Real-model
+execution, live allocation telemetry and target validation remain open.

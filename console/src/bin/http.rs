@@ -709,6 +709,8 @@ fn placement_recommendation_json(plan: oid_runtime::api::PlacementRecommendation
         "candidates": candidates,
         "recommended": plan.recommended,
         "adaptive_fallback_enabled": plan.adaptive_fallback_enabled,
+        "validated_execution_preview": plan.execution.as_ref().map(execution_configuration_json),
+        "execution_rejection": plan.execution_rejection,
         "model": plan.model.map(|model| json!({
             "architecture": model.architecture,
             "quantization": model.quantization,
@@ -724,6 +726,35 @@ fn placement_recommendation_json(plan: oid_runtime::api::PlacementRecommendation
             "load_preflight_context_tokens": model.load_preflight_context_tokens,
             "estimated_cpu_context_token_budget": model.estimated_cpu_context_token_budget
         }))
+    })
+}
+
+fn execution_configuration_json(plan: &oid_runtime::api::ExecutionConfiguration) -> Value {
+    json!({
+        "provenance": "live_admission",
+        "requested": {
+            "policy": plan.requested.policy.as_str(),
+            "backend": plan.requested.backend.as_str(),
+            "gpu_layers": plan.requested.gpu_layers
+        },
+        "selected": {
+            "backend": plan.selected.backend.as_str(),
+            "device": plan.device,
+            "gpu_layers": plan.selected.gpu_layers,
+            "threads": plan.settings.workers.threads,
+            "thread_reason": plan.settings.workers.reason,
+            "prompt_batch_limit": plan.settings.prompt_batch_limit,
+            "batch_reason": plan.settings.batch_reason,
+            "preflight_context_tokens": plan.preflight_context_tokens,
+            "host_budget_bytes": plan.host_budget_bytes,
+            "vram_budget_bytes": plan.vram_budget_bytes
+        },
+        "decisions": plan.decisions.iter().map(|candidate| json!({
+            "backend": candidate.backend.map(oid_runtime::ExecutionBackend::as_str),
+            "admissible": candidate.admissible,
+            "reason": candidate.reason
+        })).collect::<Vec<_>>(),
+        "fallback_reason": plan.fallback_reason
     })
 }
 
@@ -751,6 +782,20 @@ fn compatibility_ps(runtime: &dyn RuntimeService) -> Value {
                 "requested_placement": resident.requested_placement,
                 "gpu_layers_requested": resident.gpu_layers_requested,
                 "gpu_layers_offloaded": resident.gpu_layers_offloaded,
+                "execution_configuration": runtime.applied_execution(&resident.id).map(|plan| json!({
+                    "validated": execution_configuration_json(&plan),
+                    "applied": {
+                        "backend": resident.selected_backend,
+                        "device": resident.execution_device,
+                        "gpu_layers": resident.gpu_layers_requested,
+                        "threads_for_new_context": plan.settings.workers.threads,
+                        "text_prompt_batch_limit": plan.settings.prompt_batch_limit
+                    },
+                    "observed": {
+                        "gpu_layers_offloaded": resident.gpu_layers_offloaded,
+                        "dedicated_vram_bytes": resident.gpu_memory_bytes
+                    }
+                })),
                 "fallback_applied": resident.fallback_applied,
                 "fallback_reason": resident.fallback_reason,
                 "load_duration_ms": resident.load_duration_ms,
@@ -4735,6 +4780,8 @@ mod tests {
                 recommended: None,
                 adaptive_fallback_enabled: false,
                 model: None,
+                execution: None,
+                execution_rejection: None,
             });
         assert_eq!(response["candidates"][0]["mode"], "hybrid");
         assert!(response["candidates"][0]["admissible"].is_null());

@@ -1,5 +1,8 @@
 //! Backend-neutral defaults for CPU inference workers.
 
+/// Portable upper limit for text prompt batches in the current native path.
+pub const PORTABLE_TEXT_PROMPT_BATCH_LIMIT: u32 = 512;
+
 /// CPU worker policy and the evidence used to derive it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ThreadPlan {
@@ -13,6 +16,58 @@ pub struct ThreadPlan {
     pub ceiling: Option<u32>,
     /// Why this count was selected.
     pub reason: &'static str,
+}
+
+/// Validated settings for contexts created by one loaded model.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExecutionSettings {
+    /// CPU workers and the provenance of the count.
+    pub workers: ThreadPlan,
+    /// Maximum physical prompt batch, before clamping to context capacity.
+    pub prompt_batch_limit: u32,
+    /// Source of the physical batch limit.
+    pub batch_reason: &'static str,
+}
+
+impl ExecutionSettings {
+    /// Compute the physical batch without changing the requested context.
+    #[must_use]
+    pub fn prompt_batch(self, allocated_context: u32) -> u32 {
+        allocated_context.min(
+            self.prompt_batch_limit
+                .clamp(1, PORTABLE_TEXT_PROMPT_BATCH_LIMIT),
+        )
+    }
+}
+
+/// Capture existing portable worker settings and bounded batch controls.
+#[must_use]
+pub fn current_execution_settings() -> ExecutionSettings {
+    let ceiling = std::env::var_os("TALVIK_MAX_PROMPT_BATCH_TOKENS");
+    plan_execution_settings(
+        current_thread_plan(),
+        ceiling
+            .as_deref()
+            .map(|value| value.to_str().unwrap_or_default()),
+    )
+}
+
+fn plan_execution_settings(workers: ThreadPlan, ceiling: Option<&str>) -> ExecutionSettings {
+    let (prompt_batch_limit, batch_reason) = match ceiling {
+        None => (PORTABLE_TEXT_PROMPT_BATCH_LIMIT, "native_portable_limit"),
+        Some(value) => match value.trim().parse::<u32>() {
+            Ok(value) if value > 0 => (
+                value.min(PORTABLE_TEXT_PROMPT_BATCH_LIMIT),
+                "operator_ceiling",
+            ),
+            _ => (1, "invalid_ceiling_safe_default"),
+        },
+    };
+    ExecutionSettings {
+        workers,
+        prompt_batch_limit,
+        batch_reason,
+    }
 }
 
 /// Derive a count without modifying process or machine configuration.
@@ -93,6 +148,21 @@ mod tests {
         assert_eq!(
             (invalid_ceiling.threads, invalid_ceiling.reason),
             (1, "invalid_ceiling_safe_default")
+        );
+    }
+
+    #[test]
+    fn execution_configuration_bounds_physical_batch_without_changing_context() {
+        let workers = plan_threads(Some(6), Some("4"), Some("2"));
+        let automatic = super::plan_execution_settings(workers, None);
+        assert_eq!(automatic.prompt_batch(256), 256);
+        assert_eq!(automatic.prompt_batch(4096), 512);
+        let explicit = super::plan_execution_settings(workers, Some("64"));
+        assert_eq!(explicit.prompt_batch(4096), 64);
+        assert_eq!(explicit.workers.threads, 2);
+        assert_eq!(
+            super::plan_execution_settings(workers, Some("0")).prompt_batch(4096),
+            1
         );
     }
 }

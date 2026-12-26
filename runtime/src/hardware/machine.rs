@@ -6,7 +6,7 @@ use oid_model_runner::ExecutionBackend;
 use serde_json::{json, Value};
 
 /// Schema of the recorded machine observations.
-pub const PROFILE_SCHEMA_VERSION: u32 = 1;
+pub const PROFILE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct PciAccelerator {
@@ -221,7 +221,11 @@ pub fn profile(
         "build": build,
         "native_library_version": native_library_version,
         "execution_evidence": adaptation_inventory(host, backend),
-        "automatic_defaults": {"threads_before_operator_settings": automatic.threads, "reason": automatic.reason},
+        "automatic_defaults": {
+            "threads_before_operator_settings": automatic.threads,
+            "reason": automatic.reason,
+            "text_prompt_batch_limit_before_operator_settings": oid_model_runner::execution_config::PORTABLE_TEXT_PROMPT_BATCH_LIMIT
+        },
         "optimization": "unqualified"
     })
 }
@@ -310,7 +314,7 @@ mod tests {
                 .as_nanos()
         ));
         let registry = root.join("models.registry");
-        let previous = json!({"schema_version": 0, "optimization": "old"});
+        let previous = json!({"schema_version": PROFILE_SCHEMA_VERSION - 1, "optimization": "old"});
         assert!(record_profile(&registry, &previous).unwrap());
         let first = json!({"schema_version": PROFILE_SCHEMA_VERSION, "machine": {"host_ram_bytes": 64}, "optimization": "unqualified"});
         assert!(record_profile(&registry, &first).unwrap());
