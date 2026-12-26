@@ -28,3 +28,29 @@ The runtime can make useful choices across heterogeneous machines and reject imp
 ## Future Considerations
 
 Research NUMA, unified memory, device loss, multi-device placement, NPU APIs, thermal/power constraints, and quality-aware quantization selection.
+
+## Talvik product requirement
+
+Talvik automatically discovers the machine it can see, assesses a requested
+model against compatible execution routes, and derives safe settings for
+supported configurations. This extends the accepted hardware service and
+backend-neutral planner. The selected model, quantization and requested
+execution semantics remain explicit. Automatic tuning must never silently
+substitute a model, change a quantization or reduce a requested context.
+
+The precedence is enforced security and resource ceilings, explicit operator
+settings, compatible machine-specific settings, automatic selection, then safe
+defaults. Machine observations and any automatic settings are versioned and
+kept separately from operator overrides. Performance results may be reused
+only after revalidating their hardware, driver, native build, model and
+resource scope. Unknown evidence cannot establish compatibility. Reconfiguring
+active workloads needs an explicit policy and a safe transition.
+
+Portable CPU remains the baseline when compatible with the installed native
+libraries. Discovery itself cannot acquire models, install packages or drivers,
+request elevation, or change system settings. Existing explicitly configured
+model acquisition retains its own lifecycle and policy.
+
+Implementation and verification are tracked in
+[WP-RUNTIME-003](../work-packages/WP-RUNTIME-003-talvik-hardware-adaptation.md)
+and the Talvik cumulative capability matrix.

@@ -549,14 +549,8 @@ fn invalidate_context(context: &mut Option<PersistentContext>) {
 
 #[cfg(native_llama_cpp)]
 fn inference_threads() -> i32 {
-    std::env::var("TALVIK_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<i32>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map_or(0, |count| i32::try_from(count.get()).unwrap_or(i32::MAX))
-        })
+    i32::try_from(oid_model_runner::execution_config::current_thread_plan().threads)
+        .unwrap_or(i32::MAX)
 }
 
 #[cfg(any(native_llama_cpp, test))]
@@ -1378,6 +1372,9 @@ impl NativeModel {
             params.n_ubatch = params.n_batch;
             params.pooling_type = 0; // LLAMA_POOLING_TYPE_NONE
             params.embeddings = true;
+            let threads = inference_threads();
+            params.n_threads = threads;
+            params.n_threads_batch = threads;
             let context = ffi::llama_init_from_model(self.pointer, params);
             if context.is_null() {
                 return Err("llama.cpp could not create an embedding context".to_owned());
@@ -1879,6 +1876,7 @@ impl NativeModel {
                 if let Some(cached) = persistent.take() {
                     drop(cached);
                 }
+                let threads = inference_threads();
                 let mut context_params = ContextParams {
                     n_ctx: allocated_context_size,
                     // Keep graph reservation bounded. Prompts larger than this
@@ -1887,8 +1885,8 @@ impl NativeModel {
                     n_ubatch: physical_batch,
                     n_outputs_max: 1,
                     n_outputs_max_per_seq: 1,
-                    n_threads: inference_threads(),
-                    n_threads_batch: inference_threads(),
+                    n_threads: threads,
+                    n_threads_batch: threads,
                     ..unsafe { ffi::llama_context_default_params() }
                 };
                 let relay = Box::new(CancellationRelay {
@@ -3606,6 +3604,7 @@ pub fn load_model(
                 current: AtomicPtr::new(std::ptr::null_mut()),
             });
             let mut params = mtmd_ffi::mtmd_context_params_default();
+            params.n_threads = inference_threads();
             params.eval_callback = Some(mtmd_eval_callback);
             params.eval_callback_data = std::ptr::from_ref(&*relay).cast_mut().cast();
             let context = mtmd_ffi::mtmd_init_from_file(projector_path.as_ptr(), pointer, params);

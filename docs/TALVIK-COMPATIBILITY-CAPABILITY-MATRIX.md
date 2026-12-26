@@ -87,3 +87,17 @@ declared compatibility profile requires them.
 No capability may be removed from this table. Promotion to Verified requires
 the listed acceptance evidence. Deferred, Blocked, and Scheduled rows remain
 owned by their listed work package.
+
+## Universal hardware adaptation
+
+The following requirements extend the existing placement and memory entries.
+See [ADR-0007](adr/0007-hardware-aware-runtime.md) and
+[WP-RUNTIME-003](work-packages/WP-RUNTIME-003-talvik-hardware-adaptation.md).
+
+| ID | Capability | Implementation status | Acceptance evidence |
+| --- | --- | --- | --- |
+| CAP-053 | Portable hardware and execution-scope discovery | Partial. Existing inventory plus Linux CPU vendor/topology, NUMA, kernel and visible cgroup-v2 limits. | Fixtures for legacy CPU, unknown fields, constrained environments and driver/device distinction; distinguish unsupported, unavailable and undetected on targets. |
+| CAP-054 | Automatic backend selection | Partial. Existing portable CPU and policy-gated native CUDA, Vulkan and Metal selection. Optimized CPU, ROCm, SYCL and NPU readiness are separate obligations. | A compatible model and backend are qualified together; deterministic admission and allowed fallback under missing or constrained resources. |
+| CAP-055 | Model-aware automatic configuration | Partial. Unified CPU worker plan, existing context/KV estimates, memory-tier admission and static placement recommendations. | Justified worker, batch, context, layer and residency settings without changing the selected model or reducing requested quality. |
+| CAP-056 | Versioned machine profiles and invalidation | Planned. | Profile refresh on relevant changes and rejection of stale model-specific results with independent operator overrides. |
+| CAP-057 | Safe adaptive execution | Partial. Existing admission, pinning, eviction and opted-in pre-load fallback. No runtime optimization claim. | Measured pressure, contention, performance and thermal adaptation with bounded recovery and active-request protection. |

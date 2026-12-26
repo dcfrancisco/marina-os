@@ -63,6 +63,8 @@ pub struct ResourceInventory {
     pub backend: Option<crate::backends::BackendMemoryCapabilities>,
     /// Logical accounting, separate from process RSS and native device counters.
     pub accounting: Option<ResourceAccounting>,
+    /// CPU worker policy for the next new context, when provided.
+    pub threads: Option<oid_model_runner::execution_config::ThreadPlan>,
 }
 
 /// One static placement option considered for a registered model.

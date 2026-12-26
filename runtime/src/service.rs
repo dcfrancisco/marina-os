@@ -360,7 +360,7 @@ impl MarinaRuntime {
             .and_then(|memory| memory.retained_contexts.get(&request.model_id).copied())
             .unwrap_or(0);
         check_host_limits(
-            hardware.host_memory().available_bytes,
+            hardware.admission_available_bytes(),
             accounting
                 .resident_weight_bytes
                 .saturating_add(accounting.retained_context_bytes),
@@ -767,7 +767,7 @@ impl PlacementEvaluation<'_> {
             .active_load_bytes
             .saturating_add(self.accounting.active_context_bytes);
         check_host_limits(
-            self.hardware.host_memory().available_bytes,
+            self.hardware.admission_available_bytes(),
             existing,
             reservation.saturating_add(in_flight),
             reservation,
@@ -813,7 +813,7 @@ impl PlacementEvaluation<'_> {
             }
         };
         if let Err(error) = self.host_load_check() {
-            candidate.admissible = self.hardware.available_ram_bytes.map(|_| false);
+            candidate.admissible = self.hardware.admission_available_bytes().map(|_| false);
             candidate.reason = error.to_string();
             return candidate;
         }
@@ -1319,7 +1319,7 @@ impl RuntimeService for MarinaRuntime {
                     actual.fallback_reason = Some(reason);
                 }
                 if let Err(error) = check_host_limits(
-                    self.hardware.snapshot().host_memory().available_bytes,
+                    self.hardware.snapshot().admission_available_bytes(),
                     resident_bytes,
                     context_bytes.saturating_add(accounting.active_context_bytes),
                     loaded.memory_bytes.saturating_add(context_bytes),
@@ -1768,6 +1768,7 @@ impl RuntimeService for MarinaRuntime {
         let hardware = self.hardware.snapshot();
         crate::api::ResourceInventory {
             accounting: self.accounting(&hardware),
+            threads: Some(oid_model_runner::execution_config::current_thread_plan()),
             hardware,
             model_storage: model_directory
                 .as_deref()

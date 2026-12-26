@@ -4,7 +4,11 @@ use oid_model_runner::DeviceCapability;
 use oid_shared::{EventBus, RuntimeEvent};
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
+
+#[cfg(target_os = "linux")]
+mod linux_limits;
 
 /// Capacity and currently available bytes for one resource pool.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -33,6 +37,27 @@ impl HardwareSnapshot {
             available_bytes: self.available_ram_bytes,
         }
     }
+
+    /// Available RAM for admission after applying observed process-scope limits.
+    #[must_use]
+    pub fn admission_available_bytes(&self) -> Option<u64> {
+        let host = self.available_ram_bytes?;
+        match self.memory_scope {
+            Some(scope) if scope.limit_bytes.is_some() => {
+                scope.available_bytes.map(|bytes| host.min(bytes))
+            }
+            _ => Some(host),
+        }
+    }
+}
+
+/// Visible Linux cgroup-v2 memory constraint.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemoryScope {
+    /// Tightest finite ceiling in the visible hierarchy.
+    pub limit_bytes: Option<u64>,
+    /// Minimum headroom across observed finite ceilings.
+    pub available_bytes: Option<u64>,
 }
 
 /// Inspect only the supplied model-store directory, without opening artifacts.
@@ -89,14 +114,24 @@ pub struct HardwareSnapshot {
     pub machine_variant: String,
     /// Human-readable CPU description.
     pub cpu: String,
+    /// CPU vendor identifier reported by the operating system, when available.
+    pub cpu_vendor: Option<String>,
+    /// CPU packages when the visible topology supplies package identifiers.
+    pub cpu_packages: Option<usize>,
     /// Number of logical CPU cores.
     pub logical_cores: usize,
     /// Number of physical CPU cores when discoverable.
     pub physical_cores: Option<usize>,
+    /// Online NUMA nodes when reported by the platform.
+    pub numa_nodes: Option<u32>,
+    /// Operating-system kernel release when observed.
+    pub kernel_release: Option<String>,
     /// Installed system RAM in bytes when discoverable.
     pub installed_ram_bytes: Option<u64>,
     /// Available system RAM in bytes when discoverable.
     pub available_ram_bytes: Option<u64>,
+    /// Process memory scope when the visible Linux hierarchy can be read.
+    pub memory_scope: Option<MemoryScope>,
     /// Current Talvik process resident memory, when supported.
     pub process_memory_bytes: Option<u64>,
     /// Safe, normalized SIMD capability names.
@@ -129,6 +164,7 @@ pub fn assess_model_suitability(
     context: u32,
     backend_compatible: Option<bool>,
 ) -> ModelSuitability {
+    let available_bytes = hardware.admission_available_bytes();
     let required = weights.and_then(|weights| {
         kv_per_token?
             .max(16 * 1024)
@@ -139,14 +175,11 @@ pub fn assess_model_suitability(
     let status = if backend_compatible == Some(false) {
         "unsupported"
     } else if required
-        .zip(hardware.available_ram_bytes)
+        .zip(available_bytes)
         .is_some_and(|(need, available)| need > available)
     {
         "resource_constrained"
-    } else if required.is_some()
-        && hardware.available_ram_bytes.is_some()
-        && backend_compatible == Some(true)
-    {
+    } else if required.is_some() && available_bytes.is_some() && backend_compatible == Some(true) {
         "supported"
     } else {
         "unknown"
@@ -168,16 +201,21 @@ pub trait HardwareProvider: Send + Sync {
 pub struct HardwareService {
     snapshot: HardwareSnapshot,
     refresh_on_read: bool,
+    #[cfg(target_os = "linux")]
+    memory_scope: Option<linux_limits::ScopePath>,
 }
 
 impl HardwareService {
     /// Detect portable hardware facts and publish a completion event.
     #[must_use]
     pub fn detect(bus: &EventBus) -> Self {
-        let service = Self {
-            snapshot: detect_snapshot(),
+        let mut service = Self {
+            snapshot: HardwareSnapshot::default(),
             refresh_on_read: true,
+            #[cfg(target_os = "linux")]
+            memory_scope: linux_limits::ScopePath::detect(),
         };
+        service.snapshot = service.snapshot();
         bus.publish(&RuntimeEvent::HardwareDetected);
         service
     }
@@ -186,7 +224,16 @@ impl HardwareService {
     #[must_use]
     pub fn snapshot(&self) -> HardwareSnapshot {
         if self.refresh_on_read {
-            detect_snapshot()
+            let snapshot = detect_snapshot();
+            #[cfg(target_os = "linux")]
+            let snapshot = HardwareSnapshot {
+                memory_scope: self
+                    .memory_scope
+                    .as_ref()
+                    .and_then(linux_limits::ScopePath::sample),
+                ..snapshot
+            };
+            snapshot
         } else {
             self.snapshot.clone()
         }
@@ -197,6 +244,8 @@ impl HardwareService {
         Self {
             snapshot,
             refresh_on_read: false,
+            #[cfg(target_os = "linux")]
+            memory_scope: None,
         }
     }
 }
@@ -224,8 +273,10 @@ impl HardwareProvider for UnavailableHardware {
 
 fn detect_snapshot() -> HardwareSnapshot {
     let logical_cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let (cpu, physical_cores) =
-        linux_cpu_details().unwrap_or_else(|| ("unknown CPU".to_owned(), None));
+    let topology = read_probe("/proc/cpuinfo", 512 * 1024)
+        .as_deref()
+        .map(parse_cpu_topology)
+        .unwrap_or_default();
     let (installed_ram_bytes, available_ram_bytes) = if std::env::consts::OS == "macos" {
         mac_memory_details()
     } else if std::env::consts::OS == "windows" {
@@ -245,11 +296,19 @@ fn detect_snapshot() -> HardwareSnapshot {
         operating_system: std::env::consts::OS.to_owned(),
         architecture: std::env::consts::ARCH.to_owned(),
         machine_variant,
-        cpu,
+        cpu: topology.name.unwrap_or_else(|| "unknown CPU".to_owned()),
+        cpu_vendor: topology.vendor,
+        cpu_packages: topology.packages,
         logical_cores,
-        physical_cores: physical_cores.or(Some(logical_cores)),
+        physical_cores: topology.cores,
+        numa_nodes: read_probe("/sys/devices/system/node/online", 4096)
+            .and_then(|nodes| count_online_nodes(&nodes)),
+        kernel_release: read_probe("/proc/sys/kernel/osrelease", 4096)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty()),
         installed_ram_bytes,
         available_ram_bytes,
+        memory_scope: None,
         process_memory_bytes,
         simd_capabilities,
         gpu,
@@ -308,35 +367,81 @@ fn command_output(program: &str, arguments: &[&str]) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn linux_cpu_details() -> Option<(String, Option<usize>)> {
-    let contents = fs::read_to_string("/proc/cpuinfo").ok()?;
-    let mut cpu = None;
-    let mut pairs = BTreeSet::new();
-    let mut physical_id = None;
-    let mut core_id = None;
-    for line in contents.lines() {
-        if let Some(value) = line.strip_prefix("model name\t: ") {
-            cpu.get_or_insert_with(|| value.to_owned());
+#[derive(Default)]
+struct CpuTopology {
+    name: Option<String>,
+    vendor: Option<String>,
+    packages: Option<usize>,
+    cores: Option<usize>,
+}
+
+fn read_probe(path: impl AsRef<Path>, limit: u64) -> Option<String> {
+    let mut contents = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(limit + 1)
+        .read_to_string(&mut contents)
+        .ok()?;
+    (contents.len() as u64 <= limit).then_some(contents)
+}
+
+fn parse_cpu_topology(contents: &str) -> CpuTopology {
+    let mut topology = CpuTopology::default();
+    let mut packages = BTreeSet::new();
+    let mut cores = BTreeSet::new();
+    let mut complete = true;
+    let mut seen = false;
+    for record in contents.split("\n\n") {
+        let mut processor = false;
+        let mut package = None;
+        let mut core = None;
+        for (key, value) in record.lines().filter_map(|line| line.split_once(':')) {
+            let value = value.trim();
+            match key.trim() {
+                "processor" => processor = value.parse::<u32>().is_ok(),
+                "model name" if !value.is_empty() => {
+                    topology.name.get_or_insert_with(|| value.to_owned());
+                }
+                "vendor_id" | "CPU implementer" if !value.is_empty() => {
+                    topology.vendor.get_or_insert_with(|| value.to_owned());
+                }
+                "physical id" => package = value.parse::<u32>().ok(),
+                "core id" => core = value.parse::<u32>().ok(),
+                _ => {}
+            }
         }
-        if let Some(value) = line.strip_prefix("physical id\t: ") {
-            physical_id = value.parse::<usize>().ok();
-        }
-        if let Some(value) = line.strip_prefix("core id\t\t: ") {
-            core_id = value.parse::<usize>().ok();
-        }
-        if line.is_empty() {
-            if let (Some(physical), Some(core)) = (physical_id.take(), core_id.take()) {
-                pairs.insert((physical, core));
+        if processor {
+            seen = true;
+            match (package, core) {
+                (Some(package), Some(core)) => {
+                    packages.insert(package);
+                    cores.insert((package, core));
+                }
+                _ => complete = false,
             }
         }
     }
-    if let (Some(physical), Some(core)) = (physical_id, core_id) {
-        pairs.insert((physical, core));
+    if seen && complete {
+        topology.packages = Some(packages.len());
+        topology.cores = Some(cores.len());
     }
-    Some((
-        cpu.unwrap_or_else(|| "unknown CPU".to_owned()),
-        (!pairs.is_empty()).then_some(pairs.len()),
-    ))
+    topology
+}
+
+fn count_online_nodes(raw: &str) -> Option<u32> {
+    let mut previous_end = None;
+    let mut count = 0_u32;
+    for part in raw.trim().split(',') {
+        let (start, end) = part.split_once('-').unwrap_or((part, part));
+        let start = start.parse::<u32>().ok()?;
+        let end = end.parse::<u32>().ok()?;
+        if start > end || previous_end.is_some_and(|previous| previous >= start) {
+            return None;
+        }
+        count = count.checked_add(end.checked_sub(start)?.checked_add(1)?)?;
+        previous_end = Some(end);
+    }
+    Some(count)
 }
 
 fn linux_memory_details() -> (Option<u64>, Option<u64>) {
@@ -403,15 +508,20 @@ fn simd_capabilities() -> Vec<String> {
     let mut capabilities = Vec::new();
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
-        if std::is_x86_feature_detected!("sse2") {
-            capabilities.push("sse2".to_owned());
+        macro_rules! report_x86 {
+            ($($feature:tt),+) => {
+                $(if std::is_x86_feature_detected!($feature) {
+                    capabilities.push($feature.to_owned());
+                })+
+            };
         }
-        if std::is_x86_feature_detected!("avx") {
-            capabilities.push("avx".to_owned());
-        }
-        if std::is_x86_feature_detected!("avx2") {
-            capabilities.push("avx2".to_owned());
-        }
+        report_x86!(
+            "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "avx2", "fma", "f16c", "bmi2"
+        );
+    }
+    #[cfg(target_arch = "aarch64")]
+    if std::arch::is_aarch64_feature_detected!("neon") {
+        capabilities.push("neon".to_owned());
     }
     capabilities
 }
@@ -420,6 +530,38 @@ fn simd_capabilities() -> Vec<String> {
 mod tests {
     use super::HardwareService;
     use oid_shared::EventBus;
+
+    #[test]
+    fn topology_reports_legacy_vendor_and_never_invents_physical_counts() {
+        let partial = super::parse_cpu_topology(
+            "processor: 0\nvendor_id : AuthenticAMD\nmodel name : Phenom II\n",
+        );
+        assert_eq!(partial.vendor.as_deref(), Some("AuthenticAMD"));
+        assert_eq!(partial.name.as_deref(), Some("Phenom II"));
+        assert_eq!(partial.cores, None);
+        let smt = super::parse_cpu_topology("processor: 0\nphysical id: 0\ncore id: 2\n\nprocessor: 1\nphysical id: 0\ncore id: 2\n");
+        assert_eq!((smt.packages, smt.cores), (Some(1), Some(1)));
+        assert_eq!(super::count_online_nodes("0-2,5\n"), Some(4));
+        assert_eq!(super::count_online_nodes("0-2,2"), None);
+    }
+
+    #[test]
+    fn admission_uses_observed_process_headroom_and_fails_closed_on_missing_usage() {
+        let mut hardware = super::HardwareSnapshot {
+            available_ram_bytes: Some(1000),
+            memory_scope: Some(super::MemoryScope {
+                limit_bytes: Some(500),
+                available_bytes: Some(0),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(hardware.admission_available_bytes(), Some(0));
+        assert_eq!(hardware.host_memory().available_bytes, Some(1000));
+        hardware.memory_scope.as_mut().unwrap().available_bytes = None;
+        assert_eq!(hardware.admission_available_bytes(), None);
+        hardware.memory_scope = None;
+        assert_eq!(hardware.admission_available_bytes(), Some(1000));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

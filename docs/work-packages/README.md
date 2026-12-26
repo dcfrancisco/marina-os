@@ -117,5 +117,6 @@ MarinaOS consolidation deliverables: [product architecture](../MARINAOS-PRODUCT-
 | WP-0110 | Talvik Gemma 4 Default Model | Bootstrap the pinned Gemma 4 model and projector as Talvik's default |
 
 | WP-0111 | Working Local Runner Stabilization | Close service, API, IDE, performance, and installation gaps with explicit RC gates |
+| WP-RUNTIME-003 | [Talvik universal hardware adaptation](WP-RUNTIME-003-talvik-hardware-adaptation.md) | Discover machine and process constraints, select compatible routes and derive observable configuration |
 
 WPs may be refined or split as decisions mature. Dependencies indicate design order, not an implementation commitment.

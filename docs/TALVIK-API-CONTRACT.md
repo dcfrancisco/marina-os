@@ -63,6 +63,14 @@ resident-model placement and available model-level figures. Native weight size
 and registry estimates can differ from physical RAM and VRAM allocations.
 Filesystem space never offsets a RAM or VRAM requirement.
 
+The additive `machine` section includes observed CPU and OS details.
+`host_ram.available_bytes` remains the host reading.
+`host_ram.admission_available_bytes` includes finite visible Linux cgroup-v2
+constraints. Where a finite limit is visible but usage is unknown, admission
+headroom is unknown. `inference_threads` reports the worker count and rationale
+for the next new context. `TALVIK_THREADS` supplies an explicit worker count
+within `TALVIK_MAX_INFERENCE_THREADS` when a ceiling is configured.
+
 The additive `accounting` object reports distinct estimates for resident
 weights and retained contexts, logical reservations for active context and
 model load, and the conservative dedicated VRAM weight bound. The dedicated

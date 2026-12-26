@@ -624,11 +624,36 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
         })
         .collect::<Vec<_>>();
     json!({
+        "machine": {
+            "operating_system": inventory.hardware.operating_system,
+            "kernel_release": inventory.hardware.kernel_release,
+            "architecture": inventory.hardware.architecture,
+            "cpu": inventory.hardware.cpu,
+            "cpu_vendor": inventory.hardware.cpu_vendor,
+            "cpu_packages": inventory.hardware.cpu_packages,
+            "logical_processors_available": inventory.hardware.logical_cores,
+            "physical_cores": inventory.hardware.physical_cores,
+            "numa_nodes": inventory.hardware.numa_nodes,
+            "instruction_sets": inventory.hardware.simd_capabilities
+        },
         "host_ram": {
             "total_bytes": host.total_bytes,
             "available_bytes": host.available_bytes,
+            "admission_available_bytes": inventory.hardware.admission_available_bytes(),
             "process_resident_bytes": inventory.hardware.process_memory_bytes
         },
+        "memory_scope": inventory.hardware.memory_scope.map(|scope| json!({
+            "kind": "linux_cgroup_v2",
+            "limit_bytes": scope.limit_bytes,
+            "available_bytes": scope.available_bytes
+        })),
+        "inference_threads": inventory.threads.map(|threads| json!({
+            "next_context": threads.threads,
+            "process_parallelism": threads.process_parallelism,
+            "explicit_threads": threads.requested_threads,
+            "operator_ceiling": threads.ceiling,
+            "reason": threads.reason
+        })),
         "accelerators": accelerators,
         "model_storage": inventory.model_storage.map(|storage| json!({
             "total_bytes": storage.capacity.total_bytes,
