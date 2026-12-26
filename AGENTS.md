@@ -81,6 +81,19 @@ policy, health, and resource fit.
 7. Run the narrowest relevant checks first, then workspace checks when practical:
    `cargo fmt --all -- --check`, `cargo test --workspace`, and strict Clippy.
 
+## Talvik capability preservation
+
+Talvik development follows Restore, Stabilize, Extend, and Qualify. Restoration
+and extension can proceed in separate work packages with explicit dependencies.
+Build every feature on the existing architecture, reuse backend capabilities
+where appropriate, preserve accepted behavior and backward compatibility, add
+regression tests, update the cumulative capability matrix, and provide an
+independently runnable acceptance check. Record execution evidence before
+qualifying a model, backend, platform, or performance claim.
+
+Use the [Talvik roadmap](docs/TALVIK-COMPATIBILITY-ROADMAP.md) and
+[cumulative capability matrix](docs/TALVIK-COMPATIBILITY-CAPABILITY-MATRIX.md).
+
 ## Multi-agent protocol
 
 Agents may work in parallel only when their write sets are disjoint. Use these

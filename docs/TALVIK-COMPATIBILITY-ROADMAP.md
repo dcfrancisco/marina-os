@@ -4,6 +4,42 @@ Status update, 2026-11-01: [current report](reports/TALVIK-STATUS-2026-11-01.md)
 
 Date: 2026-10-29
 
+## Development sequence
+
+The capability audit is the development baseline. Restoration and extension
+have separate work packages and can proceed independently when their
+dependencies and verification boundaries allow it.
+
+| Phase | Objective and first deliverables |
+| --- | --- |
+| 1 — Restore | Recover accepted behavior. Start with CAP-009 and CAP-015 native embeddings in [WP-0111](work-packages/WP-0111-talvik-working-runner-stabilization.md#phase-1-embedding-restoration) and retain the original client fixtures. Track each other confirmed regression with its original contract and a reproducing test. |
+| 2 — Stabilize | Finish bounded context growth, cancellation, crash containment, and the selected client, packaging, and upgrade gates in WP-0098 and WP-0111. |
+| 3 — Extend | Implement the advanced inference work packages below in independently verifiable slices. Keep the single-active portable CPU path available as the compatibility baseline. |
+| 4 — Qualify | Validate the exact artifacts on the Ryzen 7 5700X/RTX 5060 Ti and Minisforum M1 Pro targets. Record build and model identities, observed placement, memory, latency, throughput, and recovery. Keep the Phenom as the historical portable CPU baseline. |
+
+Every feature builds on the existing architecture, preserves accepted
+capabilities and backward compatibility, adds regression tests, updates the
+[cumulative capability matrix](TALVIK-COMPATIBILITY-CAPABILITY-MATRIX.md), and
+provides an independently runnable acceptance check. Use pinned backend
+facilities where they meet the contract. Keep native types inside the adapter
+and retain explicit unknowns for unmeasured capabilities. Review changes to
+accepted architectural invariants through the relevant ADR before changing
+default behavior.
+
+### Phase 3 work packages
+
+| Work package | Capabilities | First independently verifiable result |
+| --- | --- | --- |
+| Memory placement and tiers · WP-0100 | CAP-042 tiered VRAM, RAM and NVMe; CAP-043 dynamic tensor placement | Inventory pinned backend placement controls and observable memory tiers. Prove placement and bounded failure for one supported configuration before introducing migration. |
+| MoE residency and prefetch · CAP-044/045 | Expert residency and caching; predictive expert loading | Run one identified MoE model, then measure demand-driven expert residency, cache hits, and evictions. Evaluate predictive loading against that baseline with bounded overhead. |
+| Hardware-aware kernels · WP-0098/0106 | CAP-037 hardware-aware kernel optimization | Use backend kernel dispatch and optional optimized builds. Compare the same model and workload with the portable build on each target. |
+| Speculative decoding · CAP-046 | Backend draft/verification support | Check the pinned backend interface first. Measure correctness, cancellation, acceptance rate, and overhead against the same non-speculative configuration. |
+| KV cache lifecycle · WP-0098 | CAP-047 dynamic KV cache management | Establish bounded growth, accounting, reset, cleanup and isolation before making adaptive cache behavior available. |
+| Scheduling · WP-0094 | CAP-020 concurrent inference scheduling; CAP-048 continuous batching | Establish safe context and request ownership. Add measured opt-in concurrency, then interleave requests only where the backend supports it and fairness, cancellation and memory bounds pass. |
+| Adaptive admission · WP-0093 | CAP-049 adaptive resource admission | Compare observations to existing reservations in diagnostics first. Require deterministic decisions and prove that unknown telemetry cannot weaken configured limits. |
+| Backend expansion · WP-0103 | CAP-029 multiple inference backends | Qualify one additional adapter with the existing Rust contract, explicit selection and capability-specific fallbacks. |
+| Distributed coordination · CAP-050 | Cross-machine workload coordination | Establish a permitted-node contract, then verify bounded delegation, cancellation and recovery with existing policy and evidence boundaries. Track ADR-0073 as proposed until accepted. |
+
 ## Product target
 
 Talvik aims for high-fidelity interoperability with the declared local model
