@@ -13,14 +13,58 @@ use crate::{
 };
 use oid_shared::{EventBus, LifecycleState, RuntimeEvent};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 static GENERATION_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-type ActiveGeneration = (String, String, Arc<AtomicBool>);
+#[derive(Debug)]
+struct ActiveGeneration {
+    request_id: String,
+    generation_id: String,
+    model_id: String,
+    cancellation: Arc<AtomicBool>,
+    context_bytes: u64,
+}
+
+#[derive(Debug, Default)]
+struct GenerationMemory {
+    active: Option<ActiveGeneration>,
+    retained_contexts: BTreeMap<String, u64>,
+}
+
+impl GenerationMemory {
+    fn context_totals(&self) -> (u64, u64) {
+        let retained = self
+            .retained_contexts
+            .iter()
+            .filter(|(id, _)| {
+                self.active
+                    .as_ref()
+                    .is_none_or(|active| active.model_id != **id)
+            })
+            .fold(0_u64, |sum, (_, bytes)| sum.saturating_add(*bytes));
+        let active = self.active.as_ref().map_or(0, |active| {
+            active.context_bytes.max(
+                self.retained_contexts
+                    .get(&active.model_id)
+                    .copied()
+                    .unwrap_or(0),
+            )
+        });
+        (retained, active)
+    }
+}
+
+struct LoadReservation<'a>(&'a AtomicU64);
+
+impl Drop for LoadReservation<'_> {
+    fn drop(&mut self) {
+        self.0.store(0, Ordering::Relaxed);
+    }
+}
 
 #[derive(Debug)]
 struct PendingGeneration {
@@ -45,6 +89,8 @@ pub struct ResourcePolicy {
     pub vram_reserve_bytes: u64,
     /// Peak-load overhead applied to model weight estimates, in percent.
     pub load_peak_percent: u64,
+    /// Configured allowance for runtime overhead outside weights and KV.
+    pub runtime_overhead_bytes: u64,
     /// Whether idle models may be automatically unloaded for a request.
     pub automatic_eviction: bool,
     /// Maximum number of idle-model evictions for one request.
@@ -68,6 +114,7 @@ impl Default for ResourcePolicy {
             gpu_memory_budget_bytes: None,
             vram_reserve_bytes: VRAM_RESERVE_BYTES,
             load_peak_percent: 125,
+            runtime_overhead_bytes: 0,
             automatic_eviction: true,
             recovery_budget: 8,
             admission_timeout: Duration::from_secs(30),
@@ -110,6 +157,11 @@ impl ResourcePolicy {
             .and_then(|value| value.to_str().and_then(|value| value.parse::<u64>().ok()))
         {
             policy.load_peak_percent = value.max(100);
+        }
+        if let Some(value) = std::env::var_os("TALVIK_RUNTIME_OVERHEAD_BYTES")
+            .and_then(|value| value.to_str().and_then(|value| value.parse().ok()))
+        {
+            policy.runtime_overhead_bytes = value;
         }
         if let Some(value) = std::env::var_os("TALVIK_AUTOMATIC_EVICTION") {
             policy.automatic_eviction = !matches!(
@@ -163,7 +215,8 @@ pub struct MarinaRuntime {
     residency_lock: Arc<Mutex<()>>,
     last_used: Arc<Mutex<BTreeMap<String, Instant>>>,
     generation_admission: Arc<Mutex<()>>,
-    active_generation: Arc<Mutex<Option<ActiveGeneration>>>,
+    generation_memory: Arc<Mutex<GenerationMemory>>,
+    active_load_bytes: Arc<AtomicU64>,
     pending_generations: Arc<Mutex<VecDeque<PendingGeneration>>>,
     resource_policy: ResourcePolicy,
 }
@@ -224,7 +277,8 @@ impl MarinaRuntime {
             residency_lock: Arc::new(Mutex::new(())),
             last_used: Arc::new(Mutex::new(BTreeMap::new())),
             generation_admission: Arc::new(Mutex::new(())),
-            active_generation: Arc::new(Mutex::new(None)),
+            generation_memory: Arc::new(Mutex::new(GenerationMemory::default())),
+            active_load_bytes: Arc::new(AtomicU64::new(0)),
             pending_generations: Arc::new(Mutex::new(VecDeque::new())),
             resource_policy: ResourcePolicy::from_environment(),
         }
@@ -242,12 +296,101 @@ impl MarinaRuntime {
         }
     }
 
-    fn eviction_candidate(&self, requested: &str) -> Option<String> {
-        let active_id = self
-            .active_generation
+    fn finish_generation(&self, cancellation: &Arc<AtomicBool>) {
+        if let Ok(mut memory) = self.generation_memory.lock() {
+            if memory
+                .active
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(&active.cancellation, cancellation))
+            {
+                if let Some(active) = memory.active.take() {
+                    let retained = memory.retained_contexts.entry(active.model_id).or_default();
+                    *retained = (*retained).max(active.context_bytes);
+                }
+            }
+        }
+    }
+
+    fn forget_context(&self, id: &str) {
+        if let Ok(mut memory) = self.generation_memory.lock() {
+            memory.retained_contexts.remove(id);
+        }
+    }
+
+    fn admit_generation(&self, request: &GenerationRequest) -> Result<u64, RuntimeError> {
+        if !self
+            .loaded
+            .lock()
+            .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?
+            .contains_key(&request.model_id)
+        {
+            return Err(RuntimeError::ResourceAdmission {
+                retryable: true,
+                message: "generation model is no longer resident".to_owned(),
+            });
+        }
+        let kv_rate = self
+            .models
+            .inspect(&request.model_id)
+            .and_then(|model| artifact_kv_rate(&model));
+        let context = context_reservation(request.options.context_size, kv_rate)?;
+        let hardware = self.hardware.snapshot();
+        let accounting = self.accounting(&hardware).ok_or_else(|| {
+            RuntimeError::ModelLifecycle("resource accounting unavailable".to_owned())
+        })?;
+        let retained_for_model = self
+            .generation_memory
             .lock()
             .ok()
-            .and_then(|active| active.as_ref().map(|(id, _, _)| id.clone()));
+            .and_then(|memory| memory.retained_contexts.get(&request.model_id).copied())
+            .unwrap_or(0);
+        check_host_limits(
+            hardware.host_memory().available_bytes,
+            accounting
+                .resident_weight_bytes
+                .saturating_add(accounting.retained_context_bytes),
+            context,
+            context.saturating_sub(retained_for_model),
+            &self.resource_policy,
+        )?;
+        Ok(context)
+    }
+
+    fn accounting(&self, hardware: &HardwareSnapshot) -> Option<crate::api::ResourceAccounting> {
+        let memory = self.generation_memory.lock().ok()?;
+        let loaded = self.loaded.lock().ok()?;
+        let (retained_context_bytes, active_context_bytes) = memory.context_totals();
+        let mut result = crate::api::ResourceAccounting {
+            retained_context_bytes,
+            active_context_bytes,
+            active_load_bytes: self.active_load_bytes.load(Ordering::Relaxed),
+            observed_dedicated_vram_bytes: Some(0),
+            ..Default::default()
+        };
+        for model in loaded.values() {
+            result.resident_weight_bytes = result
+                .resident_weight_bytes
+                .saturating_add(model.memory_bytes);
+            result.resident_weights_unknown += usize::from(model.memory_bytes == 0);
+            if model_may_use_dedicated_vram(model, hardware) {
+                result.dedicated_vram_weight_bound_bytes = result
+                    .dedicated_vram_weight_bound_bytes
+                    .saturating_add(model.gpu_memory_bytes.unwrap_or(model.memory_bytes));
+                result.observed_dedicated_vram_bytes = result
+                    .observed_dedicated_vram_bytes
+                    .zip(model.gpu_memory_bytes)
+                    .map(|(total, bytes)| total.saturating_add(bytes));
+            }
+        }
+        Some(result)
+    }
+
+    fn eviction_candidate(&self, requested: &str) -> Option<String> {
+        let active_id = self
+            .generation_memory
+            .lock()
+            .ok()
+            .and_then(|memory| memory.active.as_ref().map(|active| active.model_id.clone()));
         let pinned = &self.resource_policy.pinned_models;
         let last_used = self.last_used.lock().ok()?;
         self.loaded
@@ -275,16 +418,7 @@ impl MarinaRuntime {
                 .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?;
             let resident = loaded.contains_key(&request.model_id);
             drop(loaded);
-            if resident
-                && admit_generation(
-                    &self.hardware,
-                    &self.loaded,
-                    &self.models,
-                    request,
-                    &self.resource_policy,
-                )
-                .is_ok()
-            {
+            if resident && self.admit_generation(request).is_ok() {
                 self.touch_model(&request.model_id);
                 return Ok(());
             }
@@ -292,13 +426,7 @@ impl MarinaRuntime {
                 || !self.resource_policy.automatic_eviction
             {
                 if resident {
-                    return admit_generation(
-                        &self.hardware,
-                        &self.loaded,
-                        &self.models,
-                        request,
-                        &self.resource_policy,
-                    );
+                    return self.admit_generation(request).map(|_| ());
                 }
                 return Err(RuntimeError::ResourceAdmission {
                     retryable: true,
@@ -436,37 +564,30 @@ impl RuntimeApi for MarinaRuntime {
     }
 }
 
-fn admit_generation(
-    hardware: &HardwareService,
-    loaded: &Arc<Mutex<BTreeMap<String, LoadedModel>>>,
-    models: &ModelRegistry,
-    request: &GenerationRequest,
-    policy: &ResourcePolicy,
-) -> Result<(), RuntimeError> {
-    let kv = models
-        .inspect(&request.model_id)
-        .and_then(|model| artifact_kv_rate(&model));
-    let resident = loaded
-        .lock()
-        .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?;
-    let model_bytes = resident
-        .get(&request.model_id)
-        .map_or(0, |model| model.memory_bytes);
-    let resident_bytes = resident.values().map(|model| model.memory_bytes).sum();
-    admit_memory_with_kv(
-        hardware.snapshot().host_memory().available_bytes,
-        resident_bytes,
-        model_bytes,
-        request.options.context_size,
-        kv,
-        policy,
-    )
-}
-
 const SAFETY_MARGIN_BYTES: u64 = 512 * 1_048_576;
 const VRAM_RESERVE_BYTES: u64 = 512 * 1_048_576;
 const KV_BYTES_PER_CONTEXT_TOKEN: u64 = 16 * 1024;
 const DEFAULT_CONTEXT_SIZE: u32 = 4_096;
+
+fn model_may_use_dedicated_vram(model: &LoadedModel, hardware: &HardwareSnapshot) -> bool {
+    let Some(placement) = &model.placement else {
+        return model.gpu_memory_bytes.is_some();
+    };
+    if placement.selected_backend == oid_model_runner::ExecutionBackend::Cpu
+        || placement.gpu_layers_requested == 0
+    {
+        return false;
+    }
+    let mut matches = hardware
+        .accelerator_devices
+        .iter()
+        .filter(|device| {
+            device.backend == placement.selected_backend
+                && placement.selected_device.as_deref() == Some(&device.name)
+        })
+        .peekable();
+    matches.peek().is_none() || matches.any(|device| device.shared_memory != Some(true))
+}
 
 #[cfg(test)]
 fn admit_memory(
@@ -515,6 +636,7 @@ fn admit_memory_with_resident(
     )
 }
 
+#[cfg(test)]
 fn admit_memory_with_kv(
     available: Option<u64>,
     resident_bytes: u64,
@@ -523,21 +645,35 @@ fn admit_memory_with_kv(
     kv_rate: Option<u64>,
     policy: &ResourcePolicy,
 ) -> Result<(), RuntimeError> {
+    let context_bytes = context_reservation(context_size, kv_rate)?;
+    let incremental = incremental_model_bytes.saturating_add(context_bytes);
+    check_host_limits(available, resident_bytes, incremental, incremental, policy)
+}
+
+fn check_host_limits(
+    available: Option<u64>,
+    resident_bytes: u64,
+    additional_physical_bytes: u64,
+    additional_budget_bytes: u64,
+    policy: &ResourcePolicy,
+) -> Result<(), RuntimeError> {
     let available = available.ok_or_else(|| {
         RuntimeError::ModelLifecycle(
             "memory admission unavailable: available system memory is unknown".to_owned(),
         )
     })?;
-    let context_bytes = context_reservation(context_size, kv_rate)?;
-    let incremental_required = incremental_model_bytes
-        .saturating_add(context_bytes)
-        .saturating_add(policy.safety_margin_bytes);
-    let budget_required = resident_bytes.saturating_add(incremental_required);
+    let headroom = policy
+        .safety_margin_bytes
+        .saturating_add(policy.runtime_overhead_bytes);
+    let incremental_required = additional_physical_bytes.saturating_add(headroom);
+    let budget_required = resident_bytes
+        .saturating_add(additional_budget_bytes)
+        .saturating_add(headroom);
     if available < incremental_required {
         return Err(RuntimeError::ResourceAdmission {
             retryable: true,
             message: format!(
-                "memory admission rejected: available={available} required={incremental_required} model={incremental_model_bytes} context={context_bytes} resident={resident_bytes}"
+                "memory admission rejected: available={available} required={incremental_required} resident={resident_bytes}"
             ),
         });
     }
@@ -546,7 +682,7 @@ fn admit_memory_with_kv(
             return Err(RuntimeError::ResourceAdmission {
                 retryable: true,
                 message: format!(
-                    "memory budget rejected: budget={budget} required={budget_required} model={incremental_model_bytes} context={context_bytes} resident={resident_bytes}"
+                    "memory budget rejected: budget={budget} required={budget_required} resident={resident_bytes}"
                 ),
             });
         }
@@ -734,9 +870,9 @@ impl RuntimeService for MarinaRuntime {
             .lock()
             .map_or(0, |pending| pending.len());
         let active_requests = self
-            .active_generation
+            .generation_memory
             .lock()
-            .map_or(0, |active| usize::from(active.is_some()));
+            .map_or(0, |active| usize::from(active.active.is_some()));
         RuntimeSnapshot {
             health: "Healthy",
             backend: self
@@ -782,9 +918,9 @@ impl RuntimeService for MarinaRuntime {
                 (!loaded.is_empty()).then(|| loaded.values().map(|model| model.memory_bytes).sum())
             }),
             generating: self
-                .active_generation
+                .generation_memory
                 .lock()
-                .is_ok_and(|active| active.is_some()),
+                .is_ok_and(|active| active.active.is_some()),
             current_tokens_per_second: None,
             loaded_context: None,
             inference_threads: Some(crate::config::inference_threads()),
@@ -892,13 +1028,6 @@ impl RuntimeService for MarinaRuntime {
                 retryable: true,
             });
         }
-        let resident_bytes = self
-            .loaded
-            .lock()
-            .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?
-            .values()
-            .map(|loaded| loaded.memory_bytes)
-            .sum::<u64>();
         let estimated_model_bytes = model
             .memory_requirement_mb
             .checked_mul(1_048_576)
@@ -910,23 +1039,16 @@ impl RuntimeService for MarinaRuntime {
             .saturating_add(99)
             / 100;
         let hardware = self.hardware.snapshot();
-        let resident_gpu_bytes = self
-            .loaded
-            .lock()
-            .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?
-            .values()
-            .filter_map(|loaded| {
-                loaded.gpu_memory_bytes.or_else(|| {
-                    loaded.placement.as_ref().and_then(|placement| {
-                        (placement.selected_backend != oid_model_runner::ExecutionBackend::Cpu)
-                            .then_some(loaded.memory_bytes)
-                    })
-                })
-            })
-            .sum::<u64>();
+        let accounting = self.accounting(&hardware).ok_or_else(|| {
+            RuntimeError::ModelLifecycle("resource accounting unavailable".to_owned())
+        })?;
+        let resident_bytes = accounting
+            .resident_weight_bytes
+            .saturating_add(accounting.retained_context_bytes)
+            .saturating_add(accounting.active_context_bytes);
         admit_gpu_load(
             &hardware,
-            resident_gpu_bytes,
+            accounting.dedicated_vram_weight_bound_bytes,
             estimated_model_bytes,
             &self.resource_policy,
         )?;
@@ -936,24 +1058,26 @@ impl RuntimeService for MarinaRuntime {
         // size is checked again after native loading because a GGUF may need
         // additional repack/working memory beyond its registry estimate.
         let kv_rate = artifact_kv_rate(&model);
-        admit_memory_with_kv(
+        let context_bytes = context_reservation(DEFAULT_CONTEXT_SIZE, kv_rate)?;
+        let load_bytes = peak_estimated_model_bytes.saturating_add(context_bytes);
+        check_host_limits(
             hardware.host_memory().available_bytes,
             resident_bytes,
-            peak_estimated_model_bytes,
-            DEFAULT_CONTEXT_SIZE,
-            kv_rate,
+            load_bytes.saturating_add(accounting.active_context_bytes),
+            load_bytes,
             &self.resource_policy,
         )?;
         self.bus.publish(&RuntimeEvent::ModelLoading(id.to_owned()));
         self.models.set_status(id, &ModelStatus::Loading)?;
+        self.active_load_bytes.store(load_bytes, Ordering::Relaxed);
+        let _reservation = LoadReservation(&self.active_load_bytes);
         match self.backends.load_model(&model) {
             Ok(loaded) => {
-                if let Err(error) = admit_memory_with_kv(
+                if let Err(error) = check_host_limits(
                     self.hardware.snapshot().host_memory().available_bytes,
                     resident_bytes,
-                    loaded.memory_bytes,
-                    DEFAULT_CONTEXT_SIZE,
-                    kv_rate,
+                    context_bytes.saturating_add(accounting.active_context_bytes),
+                    loaded.memory_bytes.saturating_add(context_bytes),
                     &self.resource_policy,
                 ) {
                     let cleanup = self.backends.unload_model(id).err();
@@ -1052,10 +1176,10 @@ impl RuntimeService for MarinaRuntime {
             )));
         }
         let active_model = self
-            .active_generation
+            .generation_memory
             .lock()
             .ok()
-            .and_then(|active| active.as_ref().map(|(model_id, _, _)| model_id.clone()));
+            .and_then(|memory| memory.active.as_ref().map(|active| active.model_id.clone()));
         if active_model.as_deref() == Some(id) {
             return Err(RuntimeError::ModelLifecycle(format!(
                 "cannot unload model {id} while its generation is active"
@@ -1072,6 +1196,7 @@ impl RuntimeService for MarinaRuntime {
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?
             .remove(id);
+        self.forget_context(id);
         if let Ok(mut last_used) = self.last_used.lock() {
             last_used.remove(id);
         }
@@ -1084,9 +1209,10 @@ impl RuntimeService for MarinaRuntime {
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
         if self
-            .active_generation
+            .generation_memory
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("generation unavailable".to_owned()))?
+            .active
             .is_some()
         {
             return Err(RuntimeError::ModelLifecycle(
@@ -1104,6 +1230,7 @@ impl RuntimeService for MarinaRuntime {
             )));
         }
         self.backends.reset_context(id)?;
+        self.forget_context(id);
         self.touch_model(id);
         Ok(())
     }
@@ -1162,18 +1289,19 @@ impl RuntimeService for MarinaRuntime {
         let (sender, receiver) = mpsc::channel();
         {
             let active = self
-                .active_generation
+                .generation_memory
                 .lock()
                 .map_err(|_| RuntimeError::ModelLifecycle("generation unavailable".to_owned()))?;
-            if active.is_some() {
+            if active.active.is_some() {
                 // Keep the active lock until enqueue finishes, so the worker
                 // cannot clear its slot and drain an empty queue first.
                 let mut queue = self.pending_generations.lock().map_err(|_| {
                     RuntimeError::ModelLifecycle("generation queue unavailable".to_owned())
                 })?;
                 if active
+                    .active
                     .as_ref()
-                    .is_some_and(|(id, _, _)| id == &request.request_id)
+                    .is_some_and(|active| active.request_id == request.request_id)
                     || queue
                         .iter()
                         .any(|pending| pending.request.request_id == request.request_id)
@@ -1199,30 +1327,37 @@ impl RuntimeService for MarinaRuntime {
             }
         }
         self.recover_for_generation(&request)?;
+        let residency = self
+            .residency_lock
+            .lock()
+            .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
+        let context_bytes = self.admit_generation(&request)?;
         let generation_id = format!(
             "talvik-gen-{}-{}",
             std::process::id(),
             GENERATION_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         );
         let mut active_generation = self
-            .active_generation
+            .generation_memory
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("generation unavailable".to_owned()))?;
-        if active_generation.is_some() {
+        if active_generation.active.is_some() {
             return Err(RuntimeError::ModelLifecycle(
                 "generation capacity exhausted: one active generation is supported".to_owned(),
             ));
         }
-        *active_generation = Some((
-            request.request_id.clone(),
-            generation_id.clone(),
-            cancellation.clone(),
-        ));
+        active_generation.active = Some(ActiveGeneration {
+            request_id: request.request_id.clone(),
+            generation_id: generation_id.clone(),
+            model_id: request.model_id.clone(),
+            cancellation: cancellation.clone(),
+            context_bytes,
+        });
         drop(active_generation);
+        drop(residency);
         let cancel_for_worker = cancellation.clone();
         let bus = self.bus.clone();
         let backends = self.backends.clone();
-        let active_generation = self.active_generation.clone();
         let runtime = self.clone();
         let generation_id_for_worker = generation_id.clone();
         thread::spawn(move || {
@@ -1275,14 +1410,7 @@ impl RuntimeService for MarinaRuntime {
                     metrics_known: true,
                     ..GenerationStatistics::default()
                 };
-                if let Ok(mut active) = active_generation.lock() {
-                    if active
-                        .as_ref()
-                        .is_some_and(|(_, _, current)| Arc::ptr_eq(current, &cancel_for_worker))
-                    {
-                        *active = None;
-                    }
-                }
+                runtime.finish_generation(&cancel_for_worker);
                 let _ = sender.send(GenerationMessage::Cancelled(GenerationResult {
                     request_id: request.request_id.clone(),
                     generation_id: generation_id_for_worker.clone(),
@@ -1299,14 +1427,7 @@ impl RuntimeService for MarinaRuntime {
                 Ok(statistics) => statistics,
                 Err(error) => {
                     let message = error.to_string();
-                    if let Ok(mut active) = active_generation.lock() {
-                        if active
-                            .as_ref()
-                            .is_some_and(|(_, _, current)| Arc::ptr_eq(current, &cancel_for_worker))
-                        {
-                            *active = None;
-                        }
-                    }
+                    runtime.finish_generation(&cancel_for_worker);
                     let _ = sender.send(GenerationMessage::Failed(error));
                     bus.publish(&RuntimeEvent::GenerationFailed(message));
                     runtime.start_next_queued();
@@ -1337,14 +1458,7 @@ impl RuntimeService for MarinaRuntime {
                 text: generated,
                 statistics,
             };
-            if let Ok(mut active) = active_generation.lock() {
-                if active
-                    .as_ref()
-                    .is_some_and(|(_, _, current)| Arc::ptr_eq(current, &cancel_for_worker))
-                {
-                    *active = None;
-                }
-            }
+            runtime.finish_generation(&cancel_for_worker);
             let _ = sender.send(GenerationMessage::Completed(result));
             bus.publish(&RuntimeEvent::GenerationCompleted(request.request_id));
             runtime.start_next_queued();
@@ -1353,18 +1467,18 @@ impl RuntimeService for MarinaRuntime {
     }
 
     fn cancel_generation(&self) {
-        if let Ok(active) = self.active_generation.lock() {
-            if let Some((_, _, cancellation)) = active.as_ref() {
-                cancellation.store(true, Ordering::SeqCst);
+        if let Ok(active) = self.generation_memory.lock() {
+            if let Some(active) = active.active.as_ref() {
+                active.cancellation.store(true, Ordering::SeqCst);
             }
         }
     }
 
     fn cancel_generation_for(&self, request_id: &str) {
-        if let Ok(active) = self.active_generation.lock() {
-            if let Some((active_id, _, cancellation)) = active.as_ref() {
-                if active_id == request_id {
-                    cancellation.store(true, Ordering::SeqCst);
+        if let Ok(active) = self.generation_memory.lock() {
+            if let Some(active) = active.active.as_ref() {
+                if active.request_id == request_id {
+                    active.cancellation.store(true, Ordering::SeqCst);
                     return;
                 }
             }
@@ -1389,9 +1503,9 @@ impl RuntimeService for MarinaRuntime {
     }
 
     fn active_generation_id(&self, request_id: &str) -> Option<String> {
-        self.active_generation.lock().ok().and_then(|active| {
-            active.as_ref().and_then(|(active_id, generation_id, _)| {
-                (active_id == request_id).then(|| generation_id.clone())
+        self.generation_memory.lock().ok().and_then(|active| {
+            active.active.as_ref().and_then(|active| {
+                (active.request_id == request_id).then(|| active.generation_id.clone())
             })
         })
     }
@@ -1406,8 +1520,10 @@ impl RuntimeService for MarinaRuntime {
             .model_directory
             .clone()
             .or_else(|| crate::config::talvik_home_directory().map(|home| home.join("models")));
+        let hardware = self.hardware.snapshot();
         crate::api::ResourceInventory {
-            hardware: self.hardware.snapshot(),
+            accounting: self.accounting(&hardware),
+            hardware,
             model_storage: model_directory
                 .as_deref()
                 .and_then(crate::hardware::model_storage_capacity),
@@ -1417,6 +1533,7 @@ impl RuntimeService for MarinaRuntime {
                 host_reserve_bytes: self.resource_policy.safety_margin_bytes,
                 vram_reserve_bytes: self.resource_policy.vram_reserve_bytes,
                 load_peak_percent: self.resource_policy.load_peak_percent,
+                runtime_overhead_bytes: self.resource_policy.runtime_overhead_bytes,
             }),
             placement: crate::config::placement_config().ok().map(Into::into),
             backend: self.backends.memory_capabilities(),
@@ -1480,6 +1597,76 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{mpsc, Arc};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn memory_accounting_replaces_the_active_models_retained_context_reservation() {
+        let mut memory = super::GenerationMemory::default();
+        memory.retained_contexts.insert("alpha".to_owned(), 64);
+        memory.retained_contexts.insert("beta".to_owned(), 32);
+        assert_eq!(memory.context_totals(), (96, 0));
+        memory.active = Some(super::ActiveGeneration {
+            model_id: "alpha".to_owned(),
+            request_id: "request-1".to_owned(),
+            generation_id: "generation-1".to_owned(),
+            cancellation: Arc::new(AtomicBool::new(false)),
+            context_bytes: 128,
+        });
+        assert_eq!(memory.context_totals(), (32, 128));
+        memory.active.as_mut().unwrap().context_bytes = 16;
+        assert_eq!(memory.context_totals(), (32, 64));
+    }
+
+    #[test]
+    fn memory_accounting_does_not_add_shared_gpu_weights_to_dedicated_vram() {
+        use oid_model_runner::{
+            DeviceCapability, ExecutionBackend, ModelPlacement, PlacementPolicy,
+        };
+        let model = crate::backends::LoadedModel {
+            model_id: "example".to_owned(),
+            memory_bytes: 100,
+            host_memory_bytes: None,
+            gpu_memory_bytes: None,
+            placement: Some(ModelPlacement {
+                requested_policy: PlacementPolicy::GpuPreferred,
+                requested_backend: ExecutionBackend::Cuda,
+                selected_backend: ExecutionBackend::Cuda,
+                selected_device: Some("gpu".to_owned()),
+                gpu_layers_requested: 4,
+                gpu_layers_offloaded: None,
+                fallback_applied: false,
+                fallback_reason: None,
+            }),
+            load_duration_ms: None,
+        };
+        let mut hardware = HardwareSnapshot {
+            accelerator_devices: vec![DeviceCapability {
+                backend: ExecutionBackend::Cuda,
+                name: "gpu".to_owned(),
+                compiled: true,
+                available: true,
+                free_memory_bytes: None,
+                total_memory_bytes: None,
+                shared_memory: Some(true),
+            }],
+            ..HardwareSnapshot::default()
+        };
+        assert!(!super::model_may_use_dedicated_vram(&model, &hardware));
+        hardware.accelerator_devices[0].shared_memory = None;
+        assert!(super::model_may_use_dedicated_vram(&model, &hardware));
+    }
+
+    #[test]
+    fn memory_accounting_checks_available_headroom_and_logical_budget_separately() {
+        let policy = ResourcePolicy {
+            memory_budget_bytes: Some(100),
+            safety_margin_bytes: 10,
+            runtime_overhead_bytes: 5,
+            ..ResourcePolicy::default()
+        };
+        assert!(super::check_host_limits(Some(25), 70, 10, 15, &policy).is_ok());
+        assert!(super::check_host_limits(Some(24), 70, 10, 15, &policy).is_err());
+        assert!(super::check_host_limits(Some(25), 71, 10, 15, &policy).is_err());
+    }
 
     #[test]
     fn dedicated_vram_admission_preserves_reserve_budget_and_shared_pool_rules() {
@@ -1915,13 +2102,23 @@ mod tests {
             .expect("resident idle context should reset");
         assert!(runtime.reset_context("missing").is_err());
 
-        *runtime.active_generation.lock().expect("active lock") = Some((
-            "active".to_owned(),
-            "generation-1".to_owned(),
-            Arc::new(AtomicBool::new(false)),
-        ));
+        runtime
+            .generation_memory
+            .lock()
+            .expect("active lock")
+            .active = Some(super::ActiveGeneration {
+            request_id: "client-request".to_owned(),
+            generation_id: "generation-1".to_owned(),
+            model_id: "active".to_owned(),
+            cancellation: Arc::new(AtomicBool::new(false)),
+            context_bytes: 0,
+        });
         assert!(runtime.reset_context("alpha").is_err());
-        *runtime.active_generation.lock().expect("active lock") = None;
+        runtime
+            .generation_memory
+            .lock()
+            .expect("active lock")
+            .active = None;
         assert!(runtime
             .snapshot()
             .loaded_models
@@ -1976,11 +2173,17 @@ mod tests {
             .pinned_models
             .insert("alpha".to_owned());
         assert_eq!(runtime.eviction_candidate("none").as_deref(), Some("beta"));
-        *runtime.active_generation.lock().expect("active lock") = Some((
-            "beta".to_owned(),
-            "generation".to_owned(),
-            Arc::new(AtomicBool::new(false)),
-        ));
+        runtime
+            .generation_memory
+            .lock()
+            .expect("active lock")
+            .active = Some(super::ActiveGeneration {
+            request_id: "client-request".to_owned(),
+            generation_id: "generation".to_owned(),
+            model_id: "beta".to_owned(),
+            cancellation: Arc::new(AtomicBool::new(false)),
+            context_bytes: 0,
+        });
         assert_eq!(runtime.eviction_candidate("none"), None);
     }
 
@@ -2103,11 +2306,17 @@ mod tests {
             Box::new(MockBackend),
         );
         runtime.resource_policy.queue_capacity = 1;
-        *runtime.active_generation.lock().expect("active lock") = Some((
-            "active".to_owned(),
-            "generation".to_owned(),
-            Arc::new(AtomicBool::new(false)),
-        ));
+        runtime
+            .generation_memory
+            .lock()
+            .expect("active lock")
+            .active = Some(super::ActiveGeneration {
+            request_id: "active".to_owned(),
+            generation_id: "generation".to_owned(),
+            model_id: "fixture-model".to_owned(),
+            cancellation: Arc::new(AtomicBool::new(false)),
+            context_bytes: 0,
+        });
         let request = |id: &str| GenerationRequest {
             request_id: id.to_owned(),
             model_id: "model".to_owned(),
@@ -2470,11 +2679,17 @@ mod tests {
             .contains(&"qwen".to_owned()));
 
         runtime.resource_policy.pinned_models.clear();
-        *runtime.active_generation.lock().expect("active lock") = Some((
-            "qwen".to_owned(),
-            "generation-1".to_owned(),
-            Arc::new(AtomicBool::new(false)),
-        ));
+        runtime
+            .generation_memory
+            .lock()
+            .expect("active lock")
+            .active = Some(super::ActiveGeneration {
+            request_id: "client-request".to_owned(),
+            generation_id: "generation-1".to_owned(),
+            model_id: "qwen".to_owned(),
+            cancellation: Arc::new(AtomicBool::new(false)),
+            context_bytes: 0,
+        });
         let active = runtime
             .model_unload("qwen")
             .expect_err("active model must not unload");

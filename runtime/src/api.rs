@@ -22,6 +22,28 @@ pub struct MemoryBudgets {
     pub vram_reserve_bytes: u64,
     /// Estimated model load peak as a percentage of the registered size.
     pub load_peak_percent: u64,
+    /// Configured allowance for runtime overhead outside weights and KV.
+    pub runtime_overhead_bytes: u64,
+}
+
+/// Serving estimates and logical reservations. Pool estimates are admission
+/// bounds and are not additive when native placement is unknown.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ResourceAccounting {
+    /// Sum of known resident weight sizes, counted once per model.
+    pub resident_weight_bytes: u64,
+    /// Models without a known weight size.
+    pub resident_weights_unknown: usize,
+    /// Conservative dedicated VRAM weight bound, excluding known shared pools.
+    pub dedicated_vram_weight_bound_bytes: u64,
+    /// Observed per-model VRAM subtotal, only when every relevant value is known.
+    pub observed_dedicated_vram_bytes: Option<u64>,
+    /// Best-effort high-water context estimates outside the active reservation.
+    pub retained_context_bytes: u64,
+    /// Active context reservation including any retained estimate for that model.
+    pub active_context_bytes: u64,
+    /// Peak weights and initial context reserved for a load in progress.
+    pub active_load_bytes: u64,
 }
 
 /// Runtime resource diagnostics. Storage capacity is never inference memory.
@@ -37,6 +59,8 @@ pub struct ResourceInventory {
     pub placement: Option<oid_model_runner::PlacementRequest>,
     /// Active backend and the placement controls it exposes.
     pub backend: Option<crate::backends::BackendMemoryCapabilities>,
+    /// Logical accounting, separate from process RSS and native device counters.
+    pub accounting: Option<ResourceAccounting>,
 }
 
 /// Deterministic service data used by clients such as the Phase 2 console.

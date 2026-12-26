@@ -63,7 +63,7 @@ obligations to the matrix.
 
 | ID | Capability | Current status | Work package | Acceptance evidence |
 | --- | --- | --- | --- | --- |
-| CAP-042 | Tiered VRAM, RAM and NVMe management | Resource inventory reports host RAM, initialized GPU memory pools, budgets and Linux model-store capacity with positive NVMe detection. Admission shares the native planner and distinguishes shared RAM from dedicated VRAM. Managed tier movement remains open. | [WP-0100](work-packages/WP-0100-talvik-memory-hierarchy.md) | Source fixtures for capacity and admission; qualify target hardware observations before claiming tier control |
+| CAP-042 | Tiered VRAM, RAM and NVMe management | Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Managed tier movement remains open. | [WP-0100](work-packages/WP-0100-talvik-memory-hierarchy.md) | Observed allocation and transfer across supported memory tiers with bounded pressure and recovery. Source inventory and admission fixtures are intermediate evidence. |
 | CAP-043 | Dynamic tensor placement | Static native layer offload exists; adaptive placement is planned | WP-0100 | Observed placement changes with rollback, stable output and truthful metrics |
 | CAP-044 | Expert residency and caching | Expert diagnostics exist; managed residency planned pending native MoE qualification | MoE residency and prefetch | Real MoE fixture with bounded residency, hits, misses and evictions |
 | CAP-045 | Predictive MoE expert loading | Planned | MoE residency and prefetch | Measured prefetch benefit and overhead against demand-only loading under the same budget |

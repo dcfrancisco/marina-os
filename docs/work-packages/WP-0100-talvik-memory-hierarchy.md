@@ -55,3 +55,36 @@ targets. Verify packaged scope enforcement and memory reporting with precise
 artifact, native backend and hardware identification. The first slice does
 not claim per-tensor allocation, oversubscription, NVMe model streaming,
 predictive expert loading or dynamic tensor placement.
+
+CAP-042 retains its full acceptance criterion of observed allocation and
+transfer across supported memory tiers with bounded pressure and recovery.
+Inventory and admission are partial implementation milestones. GPU container
+qualification (CAP-026) remains a separate WP-0100 obligation, including a
+native GPU-container smoke run on a supported host.
+
+## Unified resource accounting
+
+The runtime records resident weight estimates once, tracks the logical
+load-peak and active-context reservations, and retains a per-model context
+high-water estimate until a confirmed reset or unload. Active and retained
+context estimates for the same model are combined by maximum. Failed and
+cancelled work can leave a conservative high-water estimate because backend
+allocation release is not independently observed. Existing FIFO, resident
+count, pinning and bounded LRU recovery remain authoritative. Active eviction
+protection now follows the model ID even when it differs from the request ID.
+
+Host availability is compared with incremental reservations. The logical
+budget also includes resident estimates. GPU admission excludes known shared
+pools from the dedicated VRAM bound. A conservative GPU weight bound for
+unknown native attribution is not added to the resident weight total as
+another physical allocation. Host process RSS, device availability, estimated
+weights and logical reservations remain separate observations. Actual KV and
+scratch allocations remain unknown. `TALVIK_RUNTIME_OVERHEAD_BYTES` adds a
+configurable logical allowance to the existing host safety margin and
+defaults to zero for compatibility.
+
+Locked offline verification passed 14 focused checks for accounting, admission,
+LRU recovery, residency, context reset, queueing and the resource response.
+Strict Clippy for the runtime and daemon test targets, workspace formatting,
+and diff checks passed. Native allocation and target hardware qualification
+remain open.

@@ -54,12 +54,21 @@ read model contents or disclose filesystem paths.
 
 The budget fields reflect `TALVIK_MEMORY_BUDGET_BYTES`,
 `TALVIK_GPU_MEMORY_BUDGET_BYTES`, `TALVIK_SAFETY_MARGIN_BYTES`,
-`TALVIK_VRAM_RESERVE_BYTES` and `TALVIK_LOAD_PEAK_PERCENT`. The backend flags
+`TALVIK_VRAM_RESERVE_BYTES`, `TALVIK_LOAD_PEAK_PERCENT` and
+`TALVIK_RUNTIME_OVERHEAD_BYTES`. The backend flags
 describe controls available through the adapter. Configured placement and an
 available device do not establish actual placement. Use `/api/ps` for
 resident-model placement and available model-level figures. Native weight size
 and registry estimates can differ from physical RAM and VRAM allocations.
 Filesystem space never offsets a RAM or VRAM requirement.
+
+The additive `accounting` object reports distinct estimates for resident
+weights and retained contexts, logical reservations for active context and
+model load, and the conservative dedicated VRAM weight bound. The dedicated
+VRAM bound is a pool-specific admission figure and can overlap the aggregate
+weight estimate. Shared accelerator memory is included in the host pool.
+Actual dedicated VRAM attribution is `null` when unavailable. Process RSS
+and available device capacity remain separate observations.
 
 ## Generation and streaming
 

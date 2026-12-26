@@ -626,7 +626,17 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
             "dedicated_vram_bytes": budgets.dedicated_vram_bytes,
             "host_reserve_bytes": budgets.host_reserve_bytes,
             "vram_reserve_bytes": budgets.vram_reserve_bytes,
-            "load_peak_percent": budgets.load_peak_percent
+            "load_peak_percent": budgets.load_peak_percent,
+            "runtime_overhead_bytes": budgets.runtime_overhead_bytes
+        })),
+        "accounting": inventory.accounting.map(|accounting| json!({
+            "estimated_resident_weight_bytes": accounting.resident_weight_bytes,
+            "resident_weights_unknown": accounting.resident_weights_unknown,
+            "dedicated_vram_weight_bound_bytes": accounting.dedicated_vram_weight_bound_bytes,
+            "observed_dedicated_vram_bytes": accounting.observed_dedicated_vram_bytes,
+            "estimated_retained_context_bytes": accounting.retained_context_bytes,
+            "active_context_reservation_bytes": accounting.active_context_bytes,
+            "active_load_reservation_bytes": accounting.active_load_bytes
         })),
         "placement": inventory.placement.map(|placement| json!({
             "policy": placement.policy.as_str(),
