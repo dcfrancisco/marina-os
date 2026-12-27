@@ -222,7 +222,36 @@ resource admission, request cancellation, runtime metrics, model residency,
 and recovery logic. Each still needs the contract and platform evidence named
 in its work package before it is advertised as production-ready.
 
-## Continuation record · 2026-12-28
+## Current continuation · Native execution and release preparation
+
+Continued `feature/talvik-restoration-memory-hierarchy` from `cefabb1`.
+The current checkout is reported by `git rev-parse HEAD`.
+
+| Work | Evidence and remaining gate |
+| --- | --- |
+| Native contract · `11454fb` | Added a local tag and staged-library digest verifier. Installed ELF exports establish only scoped binary evidence. No authorized exact `b12060` checkout and trusted installed-build evidence were available. Field layout, split and expert contracts remain open. |
+| Device load guard · `33afe1f` | Full and partial loads use the same selected-device headroom before FFI. Three-device and stale-device fixtures passed. Single-device loading, CPU fallback, and shared host admission remain in place. Cross-device splitting requires verified per-device buffer and KV bounds. |
+| GGUF resource evidence · `84c5573` | Qwen3 MoE adds F16 KV sizing and verified routed-only, unfused expert payloads. Admission still charges full artifact size. Other Qwen, Gemma, Mistral/Mixtral, DeepSeek and GPT-OSS variants need their own layout evidence. |
+| Native expert and memory-tier boundaries | The current wrapper has no verified expert access or movement operation. First require a stable backend hook that emits layer/expert IDs for the executed route, then a bounded residency operation with destination identity, completion, cancellation and invalidation. Keep static placement, mmap, and OS caching separate from controlled transfers. CAP-042's original measured allocation, transfer and recovery acceptance remains open. |
+| Text runtime · `dc78270` | A failed preferred text context allocation can retry once without reducing the request budget. The serialized scheduler and ownership rules remain. Speculative decoding, continuous batching, concurrent modes, governed prefix sharing and measured machine tuning retain their own gates. |
+| Release preparation | Unix isolated smoke tooling verifies optional upgrades, package digests, installed bytes, IPC health, and retained state. Synthetic test evidence only. The real release still requires exact native build evidence, native and embedding execution, packaged SDKs, GPU/container checks, real install/upgrade, isolation and fault containment. |
+
+All 66 capability records and prior acceptance subcriteria remain intact.
+Offline evidence includes fifteen GGUF tests and the storage wire fixture,
+selected-device, allocation and recovery tests, three native-evidence script
+tests and three release-smoke fixtures. Scoped strict Clippy, formatting and
+diff checks passed. The Phenom was used for offline development only.
+
+**Next executable task.** On an authorized checkout of the exact
+`b12060` tag, capture the staged native evidence and compare the C and Rust
+parameter layouts. Verify per-layer device assignment and per-device KV
+allocation before adding a two-device split candidate. Independently, run
+the clean/upgrade package checks on available Ryzen/RTX and Minisforum/Intel
+targets under the [qualification runbook](reports/TALVIK-QUALIFICATION-RUNBOOK.md).
+January 2027 remains conditional on those gates. The independent MarinaOS M0
+offline install, boot and lifecycle qualification retains its own track.
+
+## Previous continuation · 2026-12-28
 
 Continued the feature branch from `1448b26`. The committed source slices are
 `e406a8f` (dense Qwen3 placement), `3857d17` (independent accelerator

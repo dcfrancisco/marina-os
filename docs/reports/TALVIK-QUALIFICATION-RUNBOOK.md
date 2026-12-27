@@ -96,6 +96,20 @@ Check for active/pending requests first. Finish or explicitly cancel only the te
 
 Package checks must verify `oid-chat-template` is included and resolves without checkout paths or developer loader overrides. Existing archives are historical until rebuilt, hashed and smoke-tested.
 
+On an authorized Unix target use the existing isolated archive smoke test:
+
+```sh
+bash scripts/smoke-release-install.sh /path/to/candidate.tar.gz /path/to/previous.tar.gz
+```
+
+Omit the previous archive for a clean installation check. A neighboring
+`.sha256` file is checked before extraction. Use trusted package inputs.
+The script compares installed client, daemon and native library bytes,
+requires healthy IPC after each install, and checks model and state
+preservation after upgrade and uninstall. It uses a disposable prefix and
+does not load models. Capture the output per target alongside the native
+build evidence. Windows and native execution retain their separate gates.
+
 ## 4. Exercise the installed API
 
 The existing qualification scripts read the private local token without displaying it. Do not paste tokens or raw authorization headers into reports.

@@ -1505,15 +1505,19 @@
         "WP-0111"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Partial. Native service, CLI, package and container paths exist; exact candidate qualification is open.",
-      "source_references": [],
+      "implementation_evidence": "Partial. Native service, CLI, package and container paths exist. `scripts/smoke-release-install.sh` covers clean Unix installation and optional upgrade in an isolated prefix, including checksum and state preservation checks. Offline `scripts/test-talvik-release-smoke.py` uses synthetic packages. Exact candidate qualification is open.",
+      "source_references": [
+        "scripts/smoke-release-install.sh"
+      ],
       "acceptance_criteria": "Validate Linux, Windows and macOS independently, preserved offline operation where supported, install, upgrade, rollback, recovery, and artifact identity, integrity and provenance.",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "scripts/test-talvik-release-smoke.py"
+      ],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Partial. Native service, CLI, package and container paths exist; exact candidate qualification is open.",
+      "outstanding_limitations": "Partial. Native service, CLI, package and container paths exist. `scripts/smoke-release-install.sh` covers clean Unix installation and optional upgrade in an isolated prefix, including checksum and state preservation checks. Offline `scripts/test-talvik-release-smoke.py` uses synthetic packages. Exact candidate qualification is open.",
       "dependencies": [],
       "approved_change": null
     },
