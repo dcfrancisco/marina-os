@@ -22,6 +22,14 @@ for first-token time, prompt and decode throughput, peak host and device memory,
 physical placement, KV behavior, concurrency, expert cache and storage
 transfers, pressure recovery, output fidelity, and energy when measurable.
 
+For the current memory and cache changes, capture the selected native device
+against independently observed device bytes, dense Qwen3 accepted layer and
+KV sizes, Gemma 4 model identity and actual expert activation when observable,
+and the effect of optional idle-context release. Verify recurrent warm/cold
+output parity under a default, reduced, and zero checkpoint budget. Keep
+multi-GPU split and CAP-042 transfer acceptance open until their own measured
+tests pass. Prior fixture results only cover source behavior.
+
 ## 1. Record identities and prepare native dependencies
 
 Record `git rev-parse HEAD`, `git status --short`, `talvik --json version`, running daemon identity, model SHA-256, native source pin, native library hashes and host/device details. The source commit and installed daemon must not be inferred from each other. For the reported Intel installation the API base is `http://127.0.0.1:11435/v1`; `/readyz` is a service check, not inference acceptance.

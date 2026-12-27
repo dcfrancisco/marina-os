@@ -222,7 +222,45 @@ resource admission, request cancellation, runtime metrics, model residency,
 and recovery logic. Each still needs the contract and platform evidence named
 in its work package before it is advertised as production-ready.
 
-## Continuation record · 2026-12-27
+## Continuation record · 2026-12-28
+
+Continued the feature branch from `1448b26`. The committed source slices are
+`e406a8f` (dense Qwen3 placement), `3857d17` (independent accelerator
+admission and device reservation diagnostics), `3fcd67f` (Gemma 4 expert
+payload), `cf379e6` (idle context reclamation) and `2c4cc3e` (recurrent
+checkpoint host ceiling). Use `git rev-parse HEAD` for the current revision.
+
+| Stage | Result and remaining dependency |
+| --- | --- |
+| A · Model architecture | Dense Qwen3 static weight-group and F16 KV estimation now feeds the existing load planner. Qwen3.5, Gemma, Mistral, DeepSeek and GPT-OSS need independent attention, grouping and native allocator evidence before broadening automatic partial placement. |
+| B · Multiple accelerators | Talvik plans a one-device load against independent headroom and revalidates that device at the native boundary. Identified device reservations and unattributed bounds are separate. Cross-device splits need exact native layer placement and KV buffer bounds, then a multi-GPU target result. |
+| C · MoE resource evidence | Gemma 4 expert diagnostics distinguish routed, shared, and logical active payload while preserving full model admission. Other expert formats and observed router activity remain open. |
+| D · Memory hierarchy | Opt-in context reclamation precedes model eviction under existing LRU and pressure policy. Transfers of live model weights require a backend operation with explicit completion, destination, cancellation and failure semantics. Existing mappings and host cache do not satisfy CAP-042. |
+| E · Expert caching and prefetch | Open. The current adapter cannot observe executed expert IDs or request bounded individual expert transfers. Require a verified native access and residency contract before adding a production cache or predictor. |
+| F · Execution optimization | Added a bounded per-context recurrent checkpoint payload ceiling. Speculative decoding, continuous batching, concurrent scheduling, governed prefix sharing, and measured machine-specific optimization retain their existing gates. |
+
+Offline fixture checks covered GGUF validation, per-device admission and
+reservations, shared memory, unavailable or ambiguous device evidence,
+retention, eviction, context reset, prompt-prefix rules, checkpoint buffer
+bounds, and the daemon storage schema. Scoped strict Clippy, formatting,
+diff, and all 66 capability preservation checks passed. Native inference,
+data transfers and benchmarks were outside the archive host's scope.
+
+**Next implementation task.** Confirm the exact `b12060` layer-split and KV
+allocation rules from authorized local source. Then add a bounded two-device
+layer-split admission fixture with independent weight and KV ceilings and
+pre-load identity validation. If that source is unavailable, continue
+independently with a verified static GGUF layout while keeping the split gate open.
+
+The [target matrix](reports/TALVIK-QUALIFICATION-RUNBOOK.md#target-qualification-matrix)
+still tracks the archive Phenom, Ryzen/RTX workstation, and Minisforum/Intel
+workstation. January 2027 remains conditional on hardware access and native,
+package, SDK, embedding, GPU/container, context isolation, crash containment,
+and independent MarinaOS M0 acceptance. Advanced research remains a separate
+track. Artifact policy, distributed coordination and M0 package ownership
+retain their existing founder decision records.
+
+## Previous continuation record · 2026-12-27
 
 | Item | Continuation evidence |
 | --- | --- |

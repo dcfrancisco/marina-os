@@ -231,8 +231,7 @@ dedicated VRAM ceiling retains its aggregate meaning.
 context bounds, and an unattributed dedicated reservation bucket under
 `hardware_adaptation.device_reservations`. Missing or ambiguous placement
 cannot be attributed to a particular device. Physical available bytes
-remain distinct from logical bounds. No memory pools are pooled for a
-single placement.
+remain distinct from logical bounds. Each load uses a single device pool.
 
 The cached host ABI exposes a device list and tensor split controls, but
 safe cross-device splitting needs exact `b12060` allocator semantics, explicit

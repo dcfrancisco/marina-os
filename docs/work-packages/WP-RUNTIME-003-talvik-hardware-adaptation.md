@@ -93,9 +93,10 @@ and configuration controls are recorded in [WP-0100](WP-0100-talvik-memory-hiera
 Load admission constructs a fresh execution configuration from current host
 and device observations, the existing weight and context reservations, and
 operator policy. It resolves an automatic GPU request to a concrete eligible
-backend and checks the first device that the native loader will use. If that
-route fails admission, Talvik can try the next eligible backend in the
-existing order. Explicit GPU backend choices stay within the chosen family.
+backend and selects a fitting, uniquely named device using that backend's
+reported order. If that backend has no eligible placement, an automatic
+request can try the next backend in the existing order. Explicit GPU backend
+choices stay within the chosen family.
 Existing policy governs CPU fallback after resource or native-load failure.
 
 The same configuration is passed to the native adapter. The adapter checks

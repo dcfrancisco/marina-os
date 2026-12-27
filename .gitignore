@@ -16,6 +16,9 @@ models/
 # Test and coverage output
 coverage/
 *.lcov
+# Default output from the local Talvik qualification scripts
+/talvik-prompt-cache-report.json
+/talvik-resource-profile-report.json
 
 # Generated logs and local runtime output
 *.log
