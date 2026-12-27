@@ -49,6 +49,14 @@ against a trusted build record. The record and matching tag alone do not
 establish struct ABI or that a running daemon loaded those bytes. Keep loader
 and execution checks separate.
 
+The official `b12060` tag resolves to
+`e4b6c8ca6a6e8da70248da30709e897e7cc8615e`. Before native target tests, run
+`python3 scripts/check-talvik-native-layout.py --source /path/to/llama.cpp`
+with the target C and Rust compilers. It compares the actual Rust declarations
+with the pinned headers without linking a native library or building upstream.
+The archive host passed the Linux x86-64 layout check. Native build identity
+and execution on candidate targets remain separate.
+
 Use the platform setup helper to build the pinned llama.cpp and chat-template libraries. For an existing pinned checkout, the extra renderer can be built with:
 
 ```sh

@@ -69,7 +69,7 @@ struct ModelParams {
     n_gpu_layers: i32,
     split_mode: i32,
     load_mode: i32,
-    tensor_read_lazy: i32,
+    lazy_mode: i32,
     main_gpu: i32,
     tensor_split: *const f32,
     progress_callback: Option<unsafe extern "C" fn(f32, *mut c_void) -> bool>,
@@ -116,11 +116,10 @@ struct ContextParams {
     yarn_beta_slow: f32,
     yarn_orig_ctx: u32,
     defrag_thold: f32,
-    cb_eval: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool>,
+    cb_eval: Option<unsafe extern "C" fn(*mut c_void, bool, *mut c_void) -> bool>,
     cb_eval_user_data: *mut c_void,
     type_k: i32,
     type_v: i32,
-    // Present in the installed e4b6c8c backend; keep subsequent ABI offsets intact.
     moe_cache_size: usize,
     abort_callback: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
     abort_callback_data: *mut c_void,
@@ -238,11 +237,11 @@ struct MtmdContextParams {
     warmup: bool,
     image_min_tokens: i32,
     image_max_tokens: i32,
-    eval_callback: Option<unsafe extern "C" fn(*mut c_void, bool, *mut c_void) -> bool>,
-    eval_callback_data: *mut c_void,
+    cb_eval: Option<unsafe extern "C" fn(*mut c_void, bool, *mut c_void) -> bool>,
+    cb_eval_user_data: *mut c_void,
     batch_max_tokens: i32,
     progress_callback: Option<unsafe extern "C" fn(f32, *mut c_void) -> bool>,
-    progress_callback_data: *mut c_void,
+    progress_callback_user_data: *mut c_void,
 }
 
 #[cfg(native_mtmd)]
@@ -3900,8 +3899,8 @@ pub fn load_model_guarded(
             });
             let mut params = mtmd_ffi::mtmd_context_params_default();
             params.n_threads = i32::try_from(execution.workers.threads).unwrap_or(i32::MAX);
-            params.eval_callback = Some(mtmd_eval_callback);
-            params.eval_callback_data = std::ptr::from_ref(&*relay).cast_mut().cast();
+            params.cb_eval = Some(mtmd_eval_callback);
+            params.cb_eval_user_data = std::ptr::from_ref(&*relay).cast_mut().cast();
             let context = mtmd_ffi::mtmd_init_from_file(projector_path.as_ptr(), pointer, params);
             if context.is_null() {
                 ffi::llama_model_free(pointer);

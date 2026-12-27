@@ -7,10 +7,9 @@ on CAP-043 and CAP-049.
 ## Native dependency evidence
 
 The Linux setup and tagged release workflows pin llama.cpp to `b12060`. The
-local source retained for the previously qualified host library is
-`e4b6c8ca6a6e8da70248da30709e897e7cc8615e`. Its local object store does
-not resolve `b12060`, so the header inspection establishes evidence for the
-host ABI only. Recheck the exact release source during candidate qualification.
+official tag resolves to `e4b6c8ca6a6e8da70248da30709e897e7cc8615e`.
+This independently confirms the historical source reference. A trusted build
+record tying the installed libraries to that commit is still unavailable.
 
 The local native interface exposes ggml device classes and total/free memory,
 an ordered device list, a GPU layer limit, device splitting, tensor buffer
@@ -28,8 +27,26 @@ batch/sequence queries and sequence memory/state operations. It also exposes
 internal C++ split-state, memory breakdown and MoE-cache symbols. The ELF
 build ID and SONAME identify the inspected binary. They cannot establish
 `b12060` provenance, struct layout, or a stable C ABI for individual experts.
-An authorized local checkout with the exact tag and trusted build evidence
-was unavailable during this slice.
+The official tag was fetched at depth one into a disposable development
+checkout. `scripts/check-talvik-native-layout.py` compiled and ran two small
+layout-only probes against the pinned headers and actual Rust definitions.
+All seven structs and all 84 field offsets and sizes matched on Linux x86-64,
+including MTMD, after aligning C field names and correcting the scheduler
+callback signature. No native library was loaded by the probes.
+
+| Contract | Pinned source evidence and Talvik boundary |
+| --- | --- |
+| Devices and layers | `include/llama.h` accepts a null-terminated ordered device list and weights in a `llama_max_devices()`-length split array (16 in `src/llama.cpp`). `src/llama-model.cpp` normalizes cumulative weights as floats, then uses a strict upper bound over the offloaded suffix of repeating layers plus the output slot. Input weights stay on CPU. |
+| Tensor split and identity | Row split uses a backend split buffer when available. Tensor mode constructs a meta-device and has separate architecture restrictions. ggml exposes device name and optional device ID. A snapshot index is ephemeral. |
+| Context and KV | The public parameters set logical batch, physical batch, and sequence limits. `src/llama-context.cpp` pads context capacity to 256, defaults to F16 K/V and enables KQV offload. For conventional attention, `src/llama-kv-cache.cpp` uses the assigned layer's device buffer when KQV is offloaded. Shared, recurrent, SWA and MLA layouts need separate accounting. |
+| Expert cache and transfers | The C surface has experimental `moe_cache_size` and model tensor-buffer overrides. `src/llama-context.cpp` and `src/llama-moe-cache.cpp` manage routed IDs and cache copies internally, including asynchronous ggml transfers and synchronization. There is no public per-expert residency, transfer or cancel contract or predictive NVMe scheduling API. Lazy reads can use mmap. |
+| Speculation and concurrency | Public MTP fields and sequence-aware batch and memory operations are building blocks. The draft and verify scheduler is implemented in the upstream C++ common layer. Device-level pipeline parallelism has separate capability gates. Talvik request isolation and continuous batching still need their own scheduler integration. |
+
+Before enabling expert management, expose bounded read-only routing and
+transfer counters from a versioned C shim at the upstream scheduler boundary.
+Any external prefetch operation would additionally require device ownership,
+completion and cancellation, and cache invalidation semantics. Qualify the
+existing upstream cache before introducing a separate algorithm.
 
 Before enabling new native execution modes, compare the pinned C
 `llama_model_params`, `llama_context_params` and batch declarations with
