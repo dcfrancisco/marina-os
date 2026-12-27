@@ -39,6 +39,7 @@ class ProbeEvidenceTest(unittest.TestCase):
     def test_rejects_bad_slots_or_unrelated_execution_mode(self):
         for change in (
             {"execution_enabled": True},
+            {"backend": "metal"},
             {"native_parameters": {**PLAN["native_parameters"], "split_mode": "tensor"}},
             {"native_parameters": {**PLAN["native_parameters"], "tensor_split": [3, 1] + [0] * 14}},
             {"native_parameters": {**PLAN["native_parameters"], "tensor_split": [2, 2, 1] + [0] * 13}},
@@ -93,6 +94,8 @@ class ProbeEvidenceTest(unittest.TestCase):
         self.assertTrue(any("positive device cache" in item for item in findings))
         with self.assertRaises(ValueError):
             PROBE["parse_moe_plan"]({**spec, "cache_bytes": 100})
+        with self.assertRaises(ValueError):
+            PROBE["parse_moe_plan"]({**spec, "backend": "metal"})
 
 
 if __name__ == "__main__":

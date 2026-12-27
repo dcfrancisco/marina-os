@@ -15,6 +15,7 @@ ABI = runpy.run_path(str(SCRIPTS / "check-talvik-native-layout.py"))
 EVIDENCE = runpy.run_path(str(SCRIPTS / "talvik-native-evidence.py"))
 CPP = SCRIPTS.parent / "runtime/adapters/llama-cpp/sys/native/qualification-sizing.cpp"
 LIMIT = (1 << 64) - 1
+DEDICATED_PROBE_BACKENDS = {"cuda", "vulkan"}
 
 
 def number(value, field, minimum=0, maximum=LIMIT):
@@ -28,7 +29,7 @@ def parse_plan(data):
     if plan.get("status") != "estimated" or plan.get("execution_enabled") is not False:
         raise ValueError("expected a disabled, estimated layer-split preview")
     backend = plan.get("backend")
-    if backend not in {"cuda", "vulkan", "metal"}:
+    if backend not in DEDICATED_PROBE_BACKENDS:
         raise ValueError("unsupported backend in layer-split preview")
     context = number(plan.get("context_tokens"), "context_tokens", 1, 65536)
     batch = number(plan.get("physical_batch_tokens"), "physical_batch_tokens", 1, min(context, 512))
@@ -70,7 +71,7 @@ def parse_plan(data):
 def parse_moe_plan(plan):
     backend = plan.get("backend")
     name = plan.get("device")
-    if backend not in {"cuda", "vulkan", "metal"} or not isinstance(name, str) or not re.fullmatch(r"[\w.-]+", name):
+    if backend not in DEDICATED_PROBE_BACKENDS or not isinstance(name, str) or not re.fullmatch(r"[\w.-]+", name):
         raise ValueError("expected a supported backend and a named dedicated GPU")
     context = number(plan.get("context_tokens"), "context_tokens", 1, 65536)
     batch = number(plan.get("physical_batch_tokens"), "physical_batch_tokens", 1, min(context, 512))

@@ -61,10 +61,12 @@ selected_device select(const char * name, const std::string & family) {
             continue;
         }
         auto * registry = ggml_backend_dev_backend_reg(device);
-        if (!registry || std::string_view(ggml_backend_dev_name(device)) != name) {
+        const auto * device_name = ggml_backend_dev_name(device);
+        const auto * registry_name = registry ? ggml_backend_reg_name(registry) : nullptr;
+        if (!device_name || !registry_name || std::string_view(device_name) != name) {
             continue;
         }
-        std::string backend = ggml_backend_reg_name(registry);
+        std::string backend = registry_name;
         std::transform(backend.begin(), backend.end(), backend.begin(),
                 [](unsigned char character) { return std::tolower(character); });
         if (backend != family) {
@@ -108,6 +110,10 @@ int main(int argc, char ** argv) {
         }
         const bool moe = std::string_view(argv[7]) != "none";
         const size_t cache_bytes = moe ? cache_budget(argv[7]) : 0;
+        const std::string_view family(argv[3]);
+        if (family != "cuda" && family != "vulkan") {
+            throw std::runtime_error("sizing requires a supported dedicated CUDA or Vulkan GPU");
+        }
         if ((moe && argc != 10) || (!moe && argc < 12)) {
             throw std::runtime_error("expected one GPU for MoE or two to sixteen for a dense split");
         }

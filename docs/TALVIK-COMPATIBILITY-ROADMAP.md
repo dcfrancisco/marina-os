@@ -222,7 +222,43 @@ resource admission, request cancellation, runtime metrics, model residency,
 and recovery logic. Each still needs the contract and platform evidence named
 in its work package before it is advertised as production-ready.
 
-## Current continuation · Pinned dependency and split planning
+## Current continuation · Target sizing and native cache preparation
+
+Continued `feature/talvik-restoration-memory-hierarchy` from `e1cb5ba`.
+The clean shallow upstream checkout still resolves `b12060` to
+`e4b6c8ca6a6e8da70248da30709e897e7cc8615e`. The Linux x86-64
+layout probe again matched seven C/Rust structs and 84 fields. Archive-host
+library provenance and live target allocation remain unverified.
+
+| Slice | Evidence |
+| --- | --- |
+| Layer split sizing · `70f482c` | `scripts/qualify-talvik-layer-split.py` checks a trusted library receipt and a model digest, then compares planned order, independent weight/KV reservations, and safety margins with upstream `no_alloc` buffer sizing. Native dispatch stays disabled. |
+| Existing native MoE cache · `e53c962` | Paired sizing runs use the same host expert placement on one identified GPU. They compare cache disabled and configured under explicit host and device ceilings. Actual cache activity, transfer telemetry, and runtime enablement stay open. |
+| Portable resource estimation · `76b09f9` | Original Gemma full-attention F16 KV now feeds the existing conservative reservation. Unknown or alternate layouts retain their fallback estimates. |
+
+Offline checks covered 17 GGUF fixtures, split planning, the HTTP placement
+response, four qualification fixtures, strict scoped Clippy, formatting,
+and pinned C++ syntax. No candidate native sizing, inference, or full build
+ran on the archive host. The sizing helper excludes unified-memory routes
+from its dedicated-device measurements. General Metal and Minisforum
+compatibility gates remain in the target matrix.
+
+**Next executable task.** On the trusted candidate build, save a fresh
+dense Qwen3 split preview and run the [sizing procedure](reports/TALVIK-QUALIFICATION-RUNBOOK.md#1-record-identities-and-prepare-native-dependencies)
+on a dedicated multi-GPU target. Run the paired cache sizing on a dedicated
+GPU with a verified Qwen MoE artifact. Use the reports to wire guarded
+per-device dispatch and qualify the native cache with real allocations,
+contention and recovery. A passing sizing result alone does not activate
+either feature.
+
+January 2027 development deployment remains conditional on trusted native
+build evidence, real inference and embeddings, packaged SDK clients, GPU and
+container execution, upgrade, isolation and fault containment. CAP-042's
+observed cross-tier allocation, transfer and recovery criteria are intact.
+The Ryzen and Minisforum targets and the independent MarinaOS M0 offline
+acceptance track remain active.
+
+## Previous continuation · Pinned dependency and split planning
 
 Continued `feature/talvik-restoration-memory-hierarchy` from `27ce84e`.
 The official `b12060` tag resolves to

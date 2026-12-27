@@ -64,7 +64,7 @@ the candidate's native library directory against that receipt before
 qualification. This workflow change was checked offline and awaits a
 hosted candidate run.
 
-On an authorized Unix host with at least two dedicated GPUs, save the
+On an authorized Unix host with at least two dedicated CUDA or Vulkan GPUs, save the
 current dense Qwen3 model placement response as `placement.json`. Use the
 same driver, device visibility and trusted staged candidate libraries that
 will be used by the daemon. Run the no-allocation qualification probe with
@@ -86,7 +86,7 @@ before dispatch is enabled. Run only synthetic fixtures on the Phenom.
 
 For the pinned experimental cache, pass `--moe-plan moe-sizing.json` in
 place of `--plan` and use a verified Qwen2 or Qwen3 MoE model. Record the
-authorized single dedicated device and explicit byte budgets. This is an
+authorized single dedicated CUDA or Vulkan device and explicit byte budgets. This is an
 example schema, with byte values to be chosen for the candidate:
 
 ```json
