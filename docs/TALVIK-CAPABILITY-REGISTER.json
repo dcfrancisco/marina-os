@@ -118,7 +118,7 @@
         "WP-0095"
       ],
       "implementation_status": "implemented",
-      "implementation_evidence": "`console/build.rs`, `build_info.rs`, CLI, IPC, HTTP; verified. `scripts/talvik-native-evidence.py` verifies a clean local pin and can compare staged library digests to trusted build evidence. Offline `scripts/test-talvik-native-evidence.py` passed. `scripts/check-talvik-native-layout.py` verified the pinned header layouts on Linux x86-64.",
+      "implementation_evidence": "`console/build.rs`, `build_info.rs`, CLI, IPC, HTTP; verified. `scripts/talvik-native-evidence.py` verifies a clean local pin and staged library digests. Offline `scripts/test-talvik-native-evidence.py` passed. `scripts/check-talvik-native-layout.py` verified the pinned headers on Linux x86-64. The Unix release workflow runs the layout probe and records staged native build evidence before packaging. Verify that workflow on the next hosted candidate.",
       "source_references": [
         "build_info.rs",
         "console/build.rs",

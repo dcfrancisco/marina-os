@@ -66,9 +66,12 @@ jobs:
       - name: Checkout llama.cpp (Unix)
         if: runner.os != 'Windows'
         run: |
-          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama.cpp"
-          git -C "$RUNNER_TEMP/llama.cpp" fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
-          git -C "$RUNNER_TEMP/llama.cpp" checkout --detach FETCH_HEAD
+          git init "$RUNNER_TEMP/llama.cpp"
+          git -C "$RUNNER_TEMP/llama.cpp" fetch --depth 1 --no-tags https://github.com/ggml-org/llama.cpp.git "refs/tags/$LLAMA_CPP_COMMIT:refs/tags/$LLAMA_CPP_COMMIT"
+          git -C "$RUNNER_TEMP/llama.cpp" checkout --detach "refs/tags/$LLAMA_CPP_COMMIT"
+      - name: Check pinned native struct layouts
+        if: runner.os != 'Windows'
+        run: python3 scripts/check-talvik-native-layout.py --source "$RUNNER_TEMP/llama.cpp"
       - name: Configure llama.cpp
         run: >-
           cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama-build"
@@ -119,6 +122,11 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           LLAMA_CPP_LIB_DIR="$RUNNER_TEMP/talvik/lib" LLAMA_CPP_REQUIRED=1 LLAMA_CPP_MTMD_REQUIRED=1 LLAMA_CPP_CHAT_TEMPLATE_REQUIRED=1 cargo install --path console --root "$RUNNER_TEMP/talvik" --locked --force --bin talvik --bin talvikd
+      - name: Record native build evidence (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          python3 scripts/talvik-native-evidence.py --source "$RUNNER_TEMP/llama.cpp" \
+            --libraries "$RUNNER_TEMP/talvik/lib" > "$RUNNER_TEMP/native-build-evidence.json"
       - name: Build Talvik (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -148,6 +156,7 @@ jobs:
           path: |
             ${{ runner.temp }}/${{ matrix.archive }}
             ${{ runner.temp }}/${{ matrix.archive }}.sha256
+            ${{ runner.temp }}/native-build-evidence.json
 
   packages:
     name: Linux DEB and RPM packages

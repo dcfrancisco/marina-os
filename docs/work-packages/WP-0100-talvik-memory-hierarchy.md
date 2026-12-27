@@ -48,6 +48,14 @@ Any external prefetch operation would additionally require device ownership,
 completion and cancellation, and cache invalidation semantics. Qualify the
 existing upstream cache before introducing a separate algorithm.
 
+The pinned cache requires GPU backends, a MoE model, and GPU-assigned layers
+whose complete routed weight sets are host-resident. It rejects tensor
+parallelism. A Talvik integration must admit those host weights, device cache
+slots and host slot maps before combining the documented tensor buffer
+overrides with the experimental context setting. It also needs diagnostics
+for native refusal or cache bypass. The upstream cache's on-demand copies
+remain distinct from explicit storage-tier movement and predictive prefetch.
+
 Before enabling new native execution modes, compare the pinned C
 `llama_model_params`, `llama_context_params` and batch declarations with
 the Rust layouts field by field. For splits, verify device ordering, split
@@ -187,7 +195,7 @@ in model diagnostics and reports the reason. Both default and opt-in modes
 still use the existing residency limit, pinning and bounded LRU recovery.
 
 Real-model embedding execution, pooled and encoder embedding obligations,
-packaged client checks, exact `b12060` confirmation, target hardware,
+packaged client checks, exact `b12060` binary provenance, target hardware,
 GPU containers, and MarinaOS M0 qualification remain open. This work neither
 requires nor establishes runtime tensor relocation, model streaming from
 NVMe, or predictive expert loading.
@@ -208,8 +216,8 @@ headers without a paired projector and with a supported KV estimate.
 Unknown tensor types, incomplete groups,
 split artifacts and unsupported architectures keep the whole-model admission
 and fallback path. The cached host source shows layer and output-slot
-assignment through the existing `n_gpu_layers` option. Exact `b12060` source
-confirmation remains open.
+assignment through the existing `n_gpu_layers` option. The tagged source now
+confirms this contract. Candidate linkage and measured allocation stay open.
 
 Admission uses the largest repeating groups for the proposed layer count
 plus an extra group, all non-layer tensors, and known weight estimate
@@ -277,8 +285,8 @@ cannot be attributed to a particular device. Physical available bytes
 remain distinct from logical bounds. Each load uses a single device pool.
 
 The cached host ABI exposes a device list and tensor split controls, but
-safe cross-device splitting needs exact `b12060` allocator semantics, explicit
-per-device worst-case buffer bounds, and target results. No split execution
+safe cross-device splitting needs measured per-device worst-case buffer
+bounds and target results on the verified source revision. No split execution
 or physical device topology is claimed here. Admission, placement,
 accounting, pressure and native guard fixtures verify this source slice.
 

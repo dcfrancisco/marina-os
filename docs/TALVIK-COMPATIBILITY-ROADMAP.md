@@ -222,7 +222,38 @@ resource admission, request cancellation, runtime metrics, model residency,
 and recovery logic. Each still needs the contract and platform evidence named
 in its work package before it is advertised as production-ready.
 
-## Current continuation · Native execution and release preparation
+## Current continuation · Pinned dependency and split planning
+
+Continued `feature/talvik-restoration-memory-hierarchy` from `27ce84e`.
+The official `b12060` tag resolves to
+`e4b6c8ca6a6e8da70248da30709e897e7cc8615e`. A depth-one checkout was
+retrieved into disposable development storage. The archived installation
+remains of unverified binary provenance.
+
+| Slice | Evidence and remaining gate |
+| --- | --- |
+| Pinned ABI · `d690363` | The header probe matched seven C/Rust structs and 84 field offsets and widths on Linux x86-64. Corrected the scheduler callback signature and aligned MTMD field names. The check did not link or execute llama.cpp. |
+| Layer split · `a22d508` | Dense Qwen3 split previews use pinned layer ordering, output slot, per-device KV and independent capacity with the aggregate policy ceiling. Two- and three-device fixtures passed. Native split dispatch stays disabled pending per-device buffer and runtime evidence. Existing single-device, partial, shared-memory and CPU routes remain available. |
+| MoE memory evidence · `3b2a06a` | Qwen2 MoE shared and routed weights and conventional F16 KV now feed reporting and conservative context estimation. The pinned engine exposes an experimental host-expert cache. Qualify overrides and actual allocations before enabling it. Expert telemetry and transfer control need the versioned upstream boundary described in WP-0100. |
+| Release evidence | Unix candidate jobs now preserve the pinned tag, compare headers before build and retain the library digest receipt. Workflow syntax and evidence fixtures passed offline. A hosted run and real target qualification remain open. |
+
+**Next executable task.** Run the candidate evidence job on an authorized
+build host. Verify the native library digests on the authorized target,
+then measure a dense Qwen3 split with the pinned upstream `no_alloc` model
+and context sizing path from `common/fit.cpp`. Capture device ownership,
+weights, KV and graph scratch separately. Use that evidence to wire guarded
+native layer-split dispatch. Then qualify the upstream MoE cache with explicit
+host expert placement and bounded device and host reservations.
+
+CAP-042 still requires actual observed transfer and recovery across supported
+memory tiers. NVMe streaming, predictive prefetch, expert telemetry, and
+additional scheduling modes have separate acceptance gates. January 2027
+remains conditional on native inference and embeddings, packaged OpenAI and
+Ollama clients, GPU and container, installation and upgrade, isolation and
+fault containment, and the [target hardware matrix](reports/TALVIK-QUALIFICATION-RUNBOOK.md#target-qualification-matrix).
+MarinaOS M0 retains its independent offline lifecycle acceptance.
+
+## Previous continuation · Native execution and release preparation
 
 Continued `feature/talvik-restoration-memory-hierarchy` from `cefabb1`.
 The current checkout is reported by `git rev-parse HEAD`.

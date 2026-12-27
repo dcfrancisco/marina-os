@@ -57,6 +57,13 @@ with the pinned headers without linking a native library or building upstream.
 The archive host passed the Linux x86-64 layout check. Native build identity
 and execution on candidate targets remain separate.
 
+The Unix release build now fetches only the pinned tag, runs the layout
+probe before compiling the native backend, and retains
+`native-build-evidence.json` with the candidate workflow artifacts. Verify
+the candidate's native library directory against that receipt before
+qualification. This workflow change was checked offline and awaits a
+hosted candidate run.
+
 Use the platform setup helper to build the pinned llama.cpp and chat-template libraries. For an existing pinned checkout, the extra renderer can be built with:
 
 ```sh
