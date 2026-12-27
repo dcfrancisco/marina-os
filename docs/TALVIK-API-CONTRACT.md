@@ -57,7 +57,8 @@ clear reported bytes immediately. Admission continues to use fresh snapshots,
 reservations, and the configured ceilings.
 
 Model `storage_accounting.expert_payload` is populated for validated Gemma 4
-MoE and unfused routed-only Qwen3 MoE layouts with declared routing counts.
+MoE, unfused Qwen2 MoE, and unfused routed-only Qwen3 MoE layouts with
+declared routing counts.
 `active_weight_payload_bytes`
 estimates logical weight slices for one token across the model and leaves
 the total payload unchanged. The estimate cannot establish fit, physical

@@ -337,7 +337,7 @@ native expert residency, or cache mechanism were introduced.
 Fourteen GGUF fixture tests and the daemon storage diagnostic passed offline.
 The real-artifact fixture remained ignored.
 
-### Qwen3 MoE resource evidence
+### Qwen MoE resource evidence
 
 For a single-file `qwen3moe` header with valid routing counts and explicit,
 scalar full-attention dimensions, Talvik estimates F16 KV payload for the
@@ -347,12 +347,14 @@ router and expert weight shapes and storage extents validate. Unknown or
 alternate layouts do not gain selective offload or expert-size-based
 admission. Model admission continues to budget the whole artifact.
 
-The installed binary contains the Qwen3 MoE architecture name, declared
-count checks, and corresponding tensor and attention key names. Actual
-model loads, expert access, KV allocation and the `b12060` contract remain
-unverified. Qwen2 MoE, other Qwen MoE variants, additional Gemma, Mistral,
-Mixtral, DeepSeek and GPT-OSS still need their own layout evidence. Fifteen
-GGUF fixtures and the daemon storage diagnostic passed offline.
+The pinned `src/models/qwen2moe.cpp` and `qwen3moe.cpp` establish the
+unfused routed tensor names and shapes. A Qwen2 MoE header also needs the
+shared router and gate, up and down tensors. Its conventional attention
+width derives from embedding width and query heads. The estimate charges
+the full shared branch and all router tensors. Alternate layouts remain
+unknown. Sixteen GGUF fixtures and the daemon storage diagnostic passed
+offline. Real inference, expert access, native KV allocation and other Qwen
+MoE, Gemma, Mistral, Mixtral, DeepSeek and GPT-OSS layout evidence stay open.
 
 ### Idle-context reclamation before model eviction
 
