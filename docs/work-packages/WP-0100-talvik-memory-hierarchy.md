@@ -21,6 +21,32 @@ loading defaults in place. This slice adds no new native symbols or loader
 controls. The inspected flags alone do not establish a Talvik-controlled NVMe
 tier, expert residency, prefetch, or runtime tensor migration.
 
+### Release ABI evidence
+
+The archive host's installed ELF exports the model loader, decode, context
+batch/sequence queries and sequence memory/state operations. It also exposes
+internal C++ split-state, memory breakdown and MoE-cache symbols. The ELF
+build ID and SONAME identify the inspected binary. They cannot establish
+`b12060` provenance, struct layout, or a stable C ABI for individual experts.
+An authorized local checkout with the exact tag and trusted build evidence
+was unavailable during this slice.
+
+Before enabling new native execution modes, compare the pinned C
+`llama_model_params`, `llama_context_params` and batch declarations with
+the Rust layouts field by field. For splits, verify device ordering, split
+weight interpretation, each backend's buffer allocation, KV ownership and
+failure cleanup. For MoE, verify whether the exact revision exposes routed
+expert identity, a cancellable residency operation and lifetime guarantees.
+For advanced execution, check the associated decode and sequence APIs and
+draft/context ownership. Context flags, native batching parameters and an
+internal C++ symbol alone do not establish those contracts.
+
+`scripts/talvik-native-evidence.py` binds a clean exact local tag and staged
+native artifact digests in a portable evidence file. Compare it against
+evidence from the trusted build job before running candidate checks. Three
+synthetic offline tests cover matching evidence, changed bytes, dirty and
+wrong revisions, missing tag and missing libraries.
+
 ## Implemented slice
 
 - Authenticated `GET /v1/resources` exposes host RAM, native device pools,

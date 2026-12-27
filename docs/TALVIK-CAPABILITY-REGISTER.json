@@ -118,14 +118,17 @@
         "WP-0095"
       ],
       "implementation_status": "implemented",
-      "implementation_evidence": "`console/build.rs`, `build_info.rs`, CLI, IPC, HTTP; verified",
+      "implementation_evidence": "`console/build.rs`, `build_info.rs`, CLI, IPC, HTTP; verified. `scripts/talvik-native-evidence.py` verifies a clean local pin and can compare staged library digests to trusted build evidence. Offline `scripts/test-talvik-native-evidence.py` passed.",
       "source_references": [
         "build_info.rs",
-        "console/build.rs"
+        "console/build.rs",
+        "scripts/talvik-native-evidence.py"
       ],
       "acceptance_criteria": "CLI/version/status/API",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "scripts/test-talvik-native-evidence.py"
+      ],
       "qualification_status": "Verified",
       "supported_platforms": [],
       "qualification_scope": "macOS x86_64",

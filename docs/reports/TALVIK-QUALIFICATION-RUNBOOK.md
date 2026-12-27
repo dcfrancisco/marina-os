@@ -34,6 +34,21 @@ tests pass. Prior fixture results only cover source behavior.
 
 Record `git rev-parse HEAD`, `git status --short`, `talvik --json version`, running daemon identity, model SHA-256, native source pin, native library hashes and host/device details. The source commit and installed daemon must not be inferred from each other. For the reported Intel installation the API base is `http://127.0.0.1:11435/v1`; `/readyz` is a service check, not inference acceptance.
 
+Preserve the local `b12060` tag in the trusted native build checkout. Capture
+the source revision and staged library digests there, before packaging.
+
+```sh
+python3 scripts/talvik-native-evidence.py --source /path/to/llama.cpp \
+  --libraries /path/to/staging/lib > talvik-native-build.json
+```
+
+Retain the evidence with the build record. On the authorized target, repeat
+with the matching local source and extracted candidate library directory, and
+add `--expect /path/to/trusted/talvik-native-build.json`. This checks bytes
+against a trusted build record. The record and matching tag alone do not
+establish struct ABI or that a running daemon loaded those bytes. Keep loader
+and execution checks separate.
+
 Use the platform setup helper to build the pinned llama.cpp and chat-template libraries. For an existing pinned checkout, the extra renderer can be built with:
 
 ```sh
