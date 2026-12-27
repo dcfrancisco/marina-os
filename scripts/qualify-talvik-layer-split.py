@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the pinned no-allocation layer sizing probe on an authorized Unix GPU target."""
+"""Size a pinned layer split or experimental native MoE cache on a Unix GPU target."""
 
 import argparse
 import json
@@ -67,6 +67,20 @@ def parse_plan(data):
     return backend, context, batch, layers, reserve, ordered
 
 
+def parse_moe_plan(plan):
+    backend = plan.get("backend")
+    name = plan.get("device")
+    if backend not in {"cuda", "vulkan", "metal"} or not isinstance(name, str) or not re.fullmatch(r"[\w.-]+", name):
+        raise ValueError("expected a supported backend and a named dedicated GPU")
+    context = number(plan.get("context_tokens"), "context_tokens", 1, 65536)
+    batch = number(plan.get("physical_batch_tokens"), "physical_batch_tokens", 1, min(context, 512))
+    reserve = number(plan.get("device_safety_reserve_bytes"), "device_safety_reserve_bytes")
+    gpu = number(plan.get("gpu_budget_bytes"), "gpu_budget_bytes", reserve + 1)
+    host = number(plan.get("host_budget_bytes"), "host_budget_bytes", 1)
+    cache = number(plan.get("cache_bytes"), "cache_bytes", 1, gpu - reserve)
+    return backend, context, batch, {"name": name, "slots": 1}, {"reserve": reserve, "gpu": gpu, "host": host, "cache": cache}
+
+
 def parse_probe(output):
     def counters(fields):
         if len(fields) != 3:
@@ -121,6 +135,31 @@ def compare(measured, context, batch, reserve, planned):
     return findings
 
 
+def compare_cache(baseline, cached, context, batch, device, budgets):
+    expected_context = [((context + 255) // 256) * 256, batch, batch]
+    findings = []
+    for label, sizing in (("baseline", baseline), ("cache", cached)):
+        if sizing["context"] != expected_context or [row["name"] for row in sizing["devices"]] != [device["name"]]:
+            raise ValueError(f"{label}: unexpected native device, context or batch")
+        row = sizing["devices"][0]
+        if any(sizing["unattributed"].values()):
+            findings.append(f"{label}: unassigned native buffers")
+        if sum(sizing["host"].values()) > budgets["host"]:
+            findings.append(f"{label}: host sizing exceeds operator budget")
+        required = row["model_bytes"] + row["context_bytes"] + row["compute_bytes"] + budgets["reserve"]
+        if required > min(budgets["gpu"], row["available_bytes"], row["total_bytes"]):
+            findings.append(f"{label}: GPU sizing exceeds device headroom or operator budget")
+    before, after = baseline["devices"][0], cached["devices"][0]
+    if not before["identity"] or before["identity"] != after["identity"]:
+        raise ValueError("physical device identity changed between sizing runs")
+    if before["model_bytes"] != after["model_bytes"] or baseline["host"]["model_bytes"] != cached["host"]["model_bytes"]:
+        raise ValueError("model weight placement changed between cache sizing runs")
+    delta = after["context_bytes"] - before["context_bytes"]
+    if not 0 < delta <= budgets["cache"]:
+        findings.append("native sizing did not establish a positive device cache within the requested budget")
+    return delta, findings
+
+
 def qualify(args):
     source = args.source.resolve(strict=True)
     libraries = args.libraries.resolve(strict=True)
@@ -138,9 +177,12 @@ def qualify(args):
     inspected = artifact_state()
     if EVIDENCE["sha256"](model) != args.model_sha256 or artifact_state() != inspected:
         raise ValueError("model bytes differ from the supplied digest")
-    backend, context, batch, layers, reserve, devices = parse_plan(
-        json.loads(args.plan.read_text(encoding="utf-8"))
-    )
+    moe = args.moe_plan is not None
+    if moe:
+        backend, context, batch, device, budgets = parse_moe_plan(json.loads(args.moe_plan.read_text(encoding="utf-8")))
+        layers, reserve, devices = 1, budgets["reserve"], [device]
+    else:
+        backend, context, batch, layers, reserve, devices = parse_plan(json.loads(args.plan.read_text(encoding="utf-8")))
     with tempfile.TemporaryDirectory(prefix="talvik-qualification-sizing-") as temporary:
         probe = Path(temporary) / "qualification-sizing"
         subprocess.run(
@@ -151,31 +193,48 @@ def qualify(args):
         )
         env = {k: v for k, v in os.environ.items() if not k.startswith(("LD_", "DYLD_", "GGML_"))}
         env.update(LD_LIBRARY_PATH=str(libraries), DYLD_LIBRARY_PATH=str(libraries))
-        if artifact_state() != inspected:
-            raise ValueError("model changed before native sizing")
-        output = subprocess.check_output(
-            [probe, libraries, model, backend, str(context), str(batch), str(layers),
-             *(arg for device in devices for arg in (device["name"], str(device["slots"])))],
-            text=True, timeout=120, cwd=temporary, env=env,
-        )
-    if artifact_state() != inspected:
-        raise ValueError("model changed during native sizing")
-    measured = parse_probe(output)
-    findings = compare(measured, context, batch, reserve, devices)
-    print(json.dumps({
+        def measure(cache):
+            if artifact_state() != inspected:
+                raise ValueError("model changed before native sizing")
+            output = subprocess.check_output(
+                [probe, libraries, model, backend, str(context), str(batch), str(layers), cache,
+                 *(arg for item in devices for arg in (item["name"], str(item["slots"])))],
+                text=True, timeout=120, cwd=temporary, env=env,
+            )
+            if artifact_state() != inspected:
+                raise ValueError("model changed during native sizing")
+            return parse_probe(output)
+
+        if moe:
+            baseline = measure("0")
+            measured = measure(str(budgets["cache"]))
+            delta, findings = compare_cache(baseline, measured, context, batch, device, budgets)
+        else:
+            measured = measure("none")
+            findings = compare(measured, context, batch, reserve, devices)
+    report = {
         "source_revision": candidate["source_revision"], "model_sha256": args.model_sha256,
         "backend": backend, "mode": "native_no_alloc_sizing", "execution_enabled": False,
         "sizing_threads": 1,
         "device_safety_reserve_bytes": reserve, "planned_devices": devices,
         "sizing": measured, "findings": findings,
-    }, indent=2))
+    }
+    if moe:
+        report.update(
+            mode="native_no_alloc_moe_cache_sizing", host_expert_override=True,
+            budgets=budgets, baseline=baseline, device_context_delta_bytes=delta,
+        )
+    print(json.dumps(report, indent=2))
     return bool(findings)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("source", "libraries", "expect", "plan", "model"):
+    for option in ("source", "libraries", "expect", "model"):
         parser.add_argument("--" + option, type=Path, required=True)
+    plan = parser.add_mutually_exclusive_group(required=True)
+    plan.add_argument("--plan", type=Path, help="saved dense Qwen3 layer split preview")
+    plan.add_argument("--moe-plan", type=Path, help="operator budgets for the pinned MoE cache probe")
     parser.add_argument("--model-sha256", required=True)
     parser.add_argument("--cxx", default="c++")
     try:

@@ -34,6 +34,15 @@ uint32_t positive(std::string_view text, uint32_t limit) {
     return value;
 }
 
+size_t cache_budget(std::string_view text) {
+    size_t value = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) {
+        throw std::runtime_error("invalid cache budget");
+    }
+    return value;
+}
+
 bool safe_field(std::string_view value) {
     return !value.empty() && value.find_first_of("\t\r\n") == std::string_view::npos;
 }
@@ -93,9 +102,14 @@ void write_memory(const llama_memory_breakdown_data & row) {
 
 int main(int argc, char ** argv) {
     try {
-        // LIB_DIR MODEL BACKEND CONTEXT BATCH LAYERS DEVICE SLOTS ...
-        if (argc < 11 || argc > 39 || (argc - 7) % 2 != 0) {
-            throw std::runtime_error("expected two to sixteen ordered device/slot pairs");
+        // LIB_DIR MODEL BACKEND CONTEXT BATCH LAYERS CACHE_BYTES|none DEVICE SLOTS ...
+        if (argc < 10 || argc > 40 || (argc - 8) % 2 != 0) {
+            throw std::runtime_error("invalid ordered device/slot list");
+        }
+        const bool moe = std::string_view(argv[7]) != "none";
+        const size_t cache_bytes = moe ? cache_budget(argv[7]) : 0;
+        if ((moe && argc != 10) || (!moe && argc < 12)) {
+            throw std::runtime_error("expected one GPU for MoE or two to sixteen for a dense split");
         }
         const auto context_tokens = positive(argv[4], 65536);
         const auto batch = positive(argv[5], 512);
@@ -112,7 +126,7 @@ int main(int argc, char ** argv) {
         std::array<float, 16> weights{};
         std::set<std::string> identities;
         uint32_t assigned = 0;
-        for (int i = 7; i < argc; i += 2) {
+        for (int i = 8; i < argc; i += 2) {
             auto device = select(argv[i], argv[3]);
             if (!identities.insert(device.identity).second) {
                 throw std::runtime_error("two planned devices resolve to the same physical identity");
@@ -132,19 +146,31 @@ int main(int argc, char ** argv) {
         parameters.devices = devices.data();
         parameters.tensor_split = weights.data();
         parameters.split_mode = LLAMA_SPLIT_MODE_LAYER;
-        parameters.n_gpu_layers = static_cast<int32_t>(layers);
+        parameters.n_gpu_layers = moe ? -1 : static_cast<int32_t>(layers);
         parameters.no_alloc = true;
         parameters.load_mode = LLAMA_LOAD_MODE_NONE;
         parameters.lazy_mode = LLAMA_LAZY_MODE_OFF;
         parameters.load_mtp = false;
+        // Match the engine's host-expert override. Shared expert tensors and
+        // routers stay under the ordinary layer placement rules.
+        const std::array<llama_model_tensor_buft_override, 2> overrides = {{
+            { "\\.ffn_(up|down|gate|gate_up)_(ch|)exps", ggml_backend_cpu_buffer_type() },
+            { nullptr, nullptr },
+        }};
+        if (moe) {
+            parameters.tensor_buft_overrides = overrides.data();
+        }
         std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
                 llama_model_load_from_file(argv[2], parameters), llama_model_free);
         char architecture[32]{};
         if (!model || llama_model_meta_val_str(model.get(), "general.architecture", architecture, sizeof(architecture)) < 0 ||
-                std::string_view(architecture) != "qwen3" ||
-                llama_model_n_layer(model.get()) + 1 != static_cast<int32_t>(layers) ||
                 llama_model_n_devices(model.get()) != static_cast<int32_t>(selected.size())) {
-            throw std::runtime_error("native model does not match the dense Qwen3 split plan");
+            throw std::runtime_error("native model does not match the sizing plan");
+        }
+        const std::string_view arch(architecture);
+        if (moe ? ((arch != "qwen2moe" && arch != "qwen3moe") || llama_model_n_expert(model.get()) <= 0)
+                : (arch != "qwen3" || llama_model_n_layer(model.get()) + 1 != static_cast<int32_t>(layers))) {
+            throw std::runtime_error("incompatible native architecture or offload layer count");
         }
         for (size_t i = 0; i < selected.size(); ++i) {
             if (llama_model_get_device(model.get(), static_cast<int>(i)) != selected[i].handle) {
@@ -161,7 +187,7 @@ int main(int argc, char ** argv) {
         settings.n_outputs_max_per_seq = 1;
         settings.n_threads = 1;
         settings.n_threads_batch = 1;
-        settings.moe_cache_size = 0;
+        settings.moe_cache_size = cache_bytes;
         settings.type_k = GGML_TYPE_F16;
         settings.type_v = GGML_TYPE_F16;
         settings.offload_kqv = true;

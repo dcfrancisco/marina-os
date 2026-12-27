@@ -69,6 +69,31 @@ class ProbeEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             PROBE["parse_probe"](MEASURED.split("unattributed")[0])
 
+    def test_moe_sizes_cache_against_host_and_device_budgets(self):
+        spec = {
+            "backend": "cuda", "device": "CUDA0", "context_tokens": 4096, "physical_batch_tokens": 128,
+            "cache_bytes": 12, "host_budget_bytes": 150, "gpu_budget_bytes": 108, "device_safety_reserve_bytes": 16,
+        }
+        _, context, batch, device, budgets = PROBE["parse_moe_plan"](spec)
+        baseline = PROBE["parse_probe"](MEASURED)
+        baseline["devices"].pop()
+        cache = copy.deepcopy(baseline)
+        cache["devices"][0]["context_bytes"] += 12
+        cache["host"]["context_bytes"] += 1
+        delta, findings = PROBE["compare_cache"](baseline, cache, context, batch, device, budgets)
+        self.assertEqual((delta, findings), (12, []))
+
+        cache["devices"][0]["context_bytes"] += 1
+        cache["host"]["compute_bytes"] += 100
+        _, findings = PROBE["compare_cache"](baseline, cache, context, batch, device, budgets)
+        self.assertTrue(any("host sizing" in item for item in findings))
+        self.assertTrue(any("GPU sizing" in item for item in findings))
+        self.assertTrue(any("cache within" in item for item in findings))
+        _, findings = PROBE["compare_cache"](baseline, baseline, context, batch, device, budgets)
+        self.assertTrue(any("positive device cache" in item for item in findings))
+        with self.assertRaises(ValueError):
+            PROBE["parse_moe_plan"]({**spec, "cache_bytes": 100})
+
 
 if __name__ == "__main__":
     unittest.main()

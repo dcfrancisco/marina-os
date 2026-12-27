@@ -56,6 +56,16 @@ overrides with the experimental context setting. It also needs diagnostics
 for native refusal or cache bypass. The upstream cache's on-demand copies
 remain distinct from explicit storage-tier movement and predictive prefetch.
 
+The target sizing shim exercises the engine's existing cache initialization
+using the pinned host-expert buffer override. For Qwen2/Qwen3 MoE it compares
+cache disabled with the requested cache budget on the same dedicated GPU.
+Both probes use `no_alloc` and preserve routing and model weights. The
+gate requires stable device identity, a positive device context delta
+within the requested cache size, and separate host and GPU headroom. This
+is qualification preparation for the real native cache. It does not enable
+Talvik's production cache, run inference, observe hits or transfers, or
+implement NVMe residency.
+
 Before enabling new native execution modes, compare the pinned C
 `llama_model_params`, `llama_context_params` and batch declarations with
 the Rust layouts field by field. For splits, verify device ordering, split

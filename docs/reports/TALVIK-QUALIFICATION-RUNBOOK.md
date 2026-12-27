@@ -84,6 +84,30 @@ and scratch predictions plus unassigned buffers. A nonzero exit or nonempty
 still needs actual per-device allocation, contention and recovery evidence
 before dispatch is enabled. Run only synthetic fixtures on the Phenom.
 
+For the pinned experimental cache, pass `--moe-plan moe-sizing.json` in
+place of `--plan` and use a verified Qwen2 or Qwen3 MoE model. Record the
+authorized single dedicated device and explicit byte budgets. This is an
+example schema, with byte values to be chosen for the candidate:
+
+```json
+{
+  "backend": "cuda",
+  "device": "CUDA0",
+  "context_tokens": 4096,
+  "physical_batch_tokens": 128,
+  "cache_bytes": 268435456,
+  "host_budget_bytes": 34359738368,
+  "gpu_budget_bytes": 12884901888,
+  "device_safety_reserve_bytes": 536870912
+}
+```
+
+The probe compares cache disabled and configured with the same host
+routed-expert override. It reports both simulated scratch and context
+buffer sizes. Device context delta is a cache allocation estimate. Cache
+hits, accuracy, transfer observations, cancellation, and predictive loading
+still require separate target evidence.
+
 Use the platform setup helper to build the pinned llama.cpp and chat-template libraries. For an existing pinned checkout, the extra renderer can be built with:
 
 ```sh
