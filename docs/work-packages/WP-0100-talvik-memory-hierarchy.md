@@ -254,3 +254,23 @@ native expert residency, or cache mechanism were introduced.
 
 Fourteen GGUF fixture tests and the daemon storage diagnostic passed offline.
 The real-artifact fixture remained ignored.
+
+### Idle-context reclamation before model eviction
+
+With `TALVIK_RECLAIM_IDLE_CONTEXTS=1` and automatic eviction enabled, one
+retryable pressure rejection can release a retained context via the existing
+backend reset operation before unloading model weights. Recovery uses the
+existing idle LRU candidate and cooldown. A successful context release keeps
+the model resident, removes its logical context reservation, and retries
+admission with fresh evidence. It preserves the remaining eviction budget.
+The option defaults off. Pins, active requests, idle retention, and the
+explicit model-count limit keep their existing protection.
+
+The native reset path releases context memory. This is lifecycle reclamation
+and does not migrate resident model tensors or restore them from another
+tier. The inspected loading flags cover static placement and filesystem
+mapping. An engine operation with observable transfer completion, tier
+identity, cancellation and recovery is still needed for CAP-042. Expert cache
+integration also needs an observer for actual routed experts and a compatible
+expert residency operation. Fixture results establish control flow and
+reservation updates. Actual memory reclaimed remains a target measurement.

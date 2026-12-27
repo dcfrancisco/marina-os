@@ -1036,7 +1036,7 @@
         "WP-0100"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Managed tier movement remains open.",
+      "implementation_evidence": "Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Opt-in pressure recovery can release an idle context before unloading model weights. Managed tier movement remains open.",
       "source_references": [],
       "acceptance_criteria": "Observed allocation and transfer across supported memory tiers with bounded pressure and recovery. Source inventory and admission fixtures are intermediate evidence.",
       "acceptance_subcriteria": {
@@ -1061,7 +1061,7 @@
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Managed tier movement remains open.",
+      "outstanding_limitations": "Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Opt-in pressure recovery can release an idle context before unloading model weights. Managed tier movement remains open.",
       "dependencies": [],
       "approved_change": null
     },

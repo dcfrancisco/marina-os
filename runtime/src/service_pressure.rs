@@ -62,11 +62,12 @@ pub(crate) struct PressureState {
     sampled_at: Option<Instant>,
     host: Option<Reading>,
     devices: BTreeMap<(usize, String, String), Reading>,
-    last_eviction: Option<Instant>,
+    last_reclaim: Option<Instant>,
     last_decision: Option<String>,
     reclaim_in_progress: bool,
     hysteresis_bytes: u64,
     pub(crate) cooldown: Duration,
+    pub(crate) reclaim_idle_contexts: bool,
 }
 
 impl Default for PressureState {
@@ -75,11 +76,12 @@ impl Default for PressureState {
             sampled_at: None,
             host: None,
             devices: BTreeMap::new(),
-            last_eviction: None,
+            last_reclaim: None,
             last_decision: None,
             reclaim_in_progress: false,
             hysteresis_bytes: DEFAULT_HYSTERESIS_BYTES,
             cooldown: DEFAULT_COOLDOWN,
+            reclaim_idle_contexts: false,
         }
     }
 }
@@ -96,6 +98,8 @@ impl PressureState {
                 .unwrap_or(DEFAULT_HYSTERESIS_BYTES),
             cooldown: setting("TALVIK_PRESSURE_COOLDOWN_SECONDS")
                 .map_or(DEFAULT_COOLDOWN, Duration::from_secs),
+            reclaim_idle_contexts: std::env::var("TALVIK_RECLAIM_IDLE_CONTEXTS")
+                .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true")),
             ..Self::default()
         }
     }
@@ -174,7 +178,7 @@ impl PressureState {
         !self.reclaim_in_progress
             && (same_recovery
                 || self
-                    .last_eviction
+                    .last_reclaim
                     .is_none_or(|then| now.saturating_duration_since(then) >= self.cooldown))
     }
 
@@ -185,7 +189,7 @@ impl PressureState {
     pub(crate) fn finish_reclaim(&mut self, now: Instant, succeeded: bool, decision: String) {
         self.reclaim_in_progress = false;
         if succeeded {
-            self.last_eviction = Some(now);
+            self.last_reclaim = Some(now);
         }
         self.decision(decision);
     }
@@ -206,7 +210,7 @@ impl PressureState {
                     (*index, backend.clone(), device.clone(), reading.report(now))
                 })
                 .collect(),
-            cooldown_remaining_ms: self.last_eviction.map_or(0, |then| {
+            cooldown_remaining_ms: self.last_reclaim.map_or(0, |then| {
                 self.cooldown
                     .saturating_sub(now.saturating_duration_since(then))
                     .as_millis()

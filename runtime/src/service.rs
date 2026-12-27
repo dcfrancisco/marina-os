@@ -475,15 +475,16 @@ impl MarinaRuntime {
             .cloned()
     }
 
+    // Returns true when recovery freed a context and kept its model resident.
     fn reclaim_under_pressure(
         &self,
         requested: &str,
         same_recovery: bool,
         rejection: &RuntimeError,
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<bool, RuntimeError> {
         let hardware = self.hardware.snapshot();
         let now = Instant::now();
-        {
+        let try_context = {
             let mut pressure = self.pressure.lock().map_err(|_| {
                 RuntimeError::ModelLifecycle("pressure state unavailable".to_owned())
             })?;
@@ -505,7 +506,8 @@ impl MarinaRuntime {
                 });
             }
             pressure.begin_reclaim();
-        }
+            pressure.reclaim_idle_contexts && !same_recovery
+        };
         let Some(candidate) = self.eviction_candidate(requested) else {
             if let Ok(mut pressure) = self.pressure.lock() {
                 pressure.finish_reclaim(
@@ -520,12 +522,26 @@ impl MarinaRuntime {
                     .to_owned(),
             });
         };
-        let outcome = RuntimeService::model_unload(self, &candidate);
+        // Try one retained context before disposing of the model itself.
+        // Keep the full existing eviction budget if the retry still needs it.
+        let released_context = try_context
+            && self
+                .generation_memory
+                .lock()
+                .is_ok_and(|memory| memory.retained_contexts.contains_key(&candidate))
+            && self.reset_resident_context(&candidate, false).is_ok();
+        let outcome = if released_context {
+            Ok(())
+        } else {
+            RuntimeService::model_unload(self, &candidate)
+        };
         let reason = match rejection {
             RuntimeError::ResourceAdmission { message, .. } => message.as_str(),
             _ => "resource admission unavailable",
         };
-        let decision = if outcome.is_ok() {
+        let decision = if released_context {
+            format!("released retained context for {candidate} after admission rejected {requested}: {reason}")
+        } else if outcome.is_ok() {
             format!(
                 "reclaimed idle model {candidate} after admission rejected {requested}: {reason}"
             )
@@ -536,7 +552,45 @@ impl MarinaRuntime {
             pressure.finish_reclaim(Instant::now(), outcome.is_ok(), decision.clone());
         }
         self.bus.publish(&RuntimeEvent::WarningRaised(decision));
-        outcome
+        outcome.map(|()| released_context)
+    }
+
+    fn reset_resident_context(
+        &self,
+        id: &str,
+        refresh_retention: bool,
+    ) -> Result<(), RuntimeError> {
+        let _residency_guard = self
+            .residency_lock
+            .lock()
+            .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
+        if self
+            .generation_memory
+            .lock()
+            .map_err(|_| RuntimeError::ModelLifecycle("generation unavailable".to_owned()))?
+            .active
+            .is_some()
+        {
+            return Err(RuntimeError::ModelLifecycle(
+                "cannot reset context while generation is active".to_owned(),
+            ));
+        }
+        if !self
+            .loaded
+            .lock()
+            .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?
+            .contains_key(id)
+        {
+            return Err(RuntimeError::ModelLifecycle(format!(
+                "model {id} is not resident"
+            )));
+        }
+        self.backends.reset_context(id)?;
+        self.forget_context(id);
+        if refresh_retention {
+            self.touch_model(id);
+        }
+        Ok(())
     }
 
     fn recover_for_generation(&self, request: &GenerationRequest) -> Result<(), RuntimeError> {
@@ -617,9 +671,10 @@ impl MarinaRuntime {
                     "recovery has no failed admission to act on".to_owned(),
                 )
             })?;
-            self.reclaim_under_pressure(&request.model_id, pressure_reclaimed, &rejection)?;
+            let released_context =
+                self.reclaim_under_pressure(&request.model_id, pressure_reclaimed, &rejection)?;
             pressure_reclaimed = true;
-            attempts += 1;
+            attempts += usize::from(!released_context);
         }
     }
 
@@ -2063,35 +2118,7 @@ impl RuntimeService for MarinaRuntime {
     }
 
     fn reset_context(&self, id: &str) -> Result<(), RuntimeError> {
-        let _residency_guard = self
-            .residency_lock
-            .lock()
-            .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
-        if self
-            .generation_memory
-            .lock()
-            .map_err(|_| RuntimeError::ModelLifecycle("generation unavailable".to_owned()))?
-            .active
-            .is_some()
-        {
-            return Err(RuntimeError::ModelLifecycle(
-                "cannot reset context while generation is active".to_owned(),
-            ));
-        }
-        if !self
-            .loaded
-            .lock()
-            .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?
-            .contains_key(id)
-        {
-            return Err(RuntimeError::ModelLifecycle(format!(
-                "model {id} is not resident"
-            )));
-        }
-        self.backends.reset_context(id)?;
-        self.forget_context(id);
-        self.touch_model(id);
-        Ok(())
+        self.reset_resident_context(id, true)
     }
 
     fn tokenize(&self, text: &str) -> Result<usize, RuntimeError> {
@@ -2594,7 +2621,11 @@ mod tests {
                 ..HardwareSnapshot::default()
             }),
         );
-        runtime.pressure.lock().unwrap().cooldown = Duration::from_secs(3600);
+        {
+            let mut pressure = runtime.pressure.lock().unwrap();
+            pressure.cooldown = Duration::from_secs(3600);
+            pressure.reclaim_idle_contexts = true;
+        }
         for id in ["alpha", "beta"] {
             runtime
                 .models
@@ -2619,9 +2650,23 @@ mod tests {
             retryable: true,
             message: "fixture memory limit".to_owned(),
         };
-        runtime
+        {
+            let mut memory = runtime.generation_memory.lock().unwrap();
+            memory.retained_contexts.insert("alpha".to_owned(), 64);
+            memory.retained_contexts.insert("beta".to_owned(), 16);
+        }
+        assert!(runtime
             .reclaim_under_pressure("request-model", false, &rejected)
-            .unwrap();
+            .unwrap());
+        assert_eq!(runtime.snapshot().loaded_models.len(), 2);
+        {
+            let memory = runtime.generation_memory.lock().unwrap();
+            assert_eq!(memory.retained_contexts.get("alpha"), None);
+            assert_eq!(memory.retained_contexts.get("beta"), Some(&16));
+        }
+        assert!(!runtime
+            .reclaim_under_pressure("request-model", true, &rejected)
+            .unwrap());
         let resident = runtime.snapshot().loaded_models;
         assert_eq!(resident.len(), 1);
         let error = runtime
