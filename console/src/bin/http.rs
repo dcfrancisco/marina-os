@@ -329,10 +329,12 @@ fn handle(
             if !scope_allowed(&identity, auth::MODELS_READ) {
                 return respond_scope_error(&mut stream, auth::MODELS_READ);
             }
+            let inventory = runtime.resource_inventory();
+            let pressure = runtime.resource_pressure(&inventory.hardware);
             respond_json(
                 &mut stream,
                 200,
-                resource_inventory_json(runtime.resource_inventory()),
+                resource_inventory_json(inventory, pressure),
             )
         }
         ("GET", "/v1/models") => {
@@ -604,7 +606,10 @@ fn compatibility_tags(runtime: &dyn RuntimeService) -> Value {
     json!({"models": models})
 }
 
-fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Value {
+fn resource_inventory_json(
+    inventory: oid_runtime::api::ResourceInventory,
+    pressure: Option<oid_runtime::api::ResourcePressure>,
+) -> Value {
     let host = inventory.hardware.host_memory();
     let accelerators = inventory
         .hardware
@@ -655,7 +660,7 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
             "reason": threads.reason
         })),
         "hardware_adaptation": inventory.adaptation,
-        "pressure": inventory.pressure.map(|pressure| json!({
+        "pressure": pressure.map(|pressure| json!({
             "host": pressure_pool_json(pressure.host),
             "dedicated_devices": pressure.dedicated_devices.iter().map(|(index, backend, device, pool)| json!({
                 "index": index, "backend": backend, "device": device, "pool": pressure_pool_json(*pool)
@@ -4831,17 +4836,17 @@ mod tests {
                 },
                 nvme_detected: true,
             }),
-            pressure: Some(ResourcePressure {
-                host: PressurePool {
-                    status: MemoryPressure::Stale,
-                    last_known_age_ms: Some(250),
-                    ..PressurePool::default()
-                },
-                ..ResourcePressure::default()
-            }),
             ..Default::default()
         };
-        let response = super::resource_inventory_json(inventory);
+        let pressure = Some(ResourcePressure {
+            host: PressurePool {
+                status: MemoryPressure::Stale,
+                last_known_age_ms: Some(250),
+                ..PressurePool::default()
+            },
+            ..ResourcePressure::default()
+        });
+        let response = super::resource_inventory_json(inventory, pressure);
         assert!(response["host_ram"]["available_bytes"].is_null());
         assert_eq!(response["model_storage"]["available_bytes"], 0);
         assert_eq!(response["model_storage"]["nvme_detected"], true);

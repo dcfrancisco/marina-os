@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+const DEFAULT_HYSTERESIS_BYTES: u64 = 128 * 1_048_576;
+const DEFAULT_COOLDOWN: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug)]
 struct Reading {
@@ -55,7 +57,7 @@ impl Reading {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct PressureState {
     sampled_at: Option<Instant>,
     host: Option<Reading>,
@@ -63,9 +65,41 @@ pub(crate) struct PressureState {
     last_eviction: Option<Instant>,
     last_decision: Option<String>,
     reclaim_in_progress: bool,
+    hysteresis_bytes: u64,
+    pub(crate) cooldown: Duration,
+}
+
+impl Default for PressureState {
+    fn default() -> Self {
+        Self {
+            sampled_at: None,
+            host: None,
+            devices: BTreeMap::new(),
+            last_eviction: None,
+            last_decision: None,
+            reclaim_in_progress: false,
+            hysteresis_bytes: DEFAULT_HYSTERESIS_BYTES,
+            cooldown: DEFAULT_COOLDOWN,
+        }
+    }
 }
 
 impl PressureState {
+    pub(crate) fn from_environment() -> Self {
+        let setting = |name| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.parse().ok())
+        };
+        Self {
+            hysteresis_bytes: setting("TALVIK_PRESSURE_HYSTERESIS_BYTES")
+                .unwrap_or(DEFAULT_HYSTERESIS_BYTES),
+            cooldown: setting("TALVIK_PRESSURE_COOLDOWN_SECONDS")
+                .map_or(DEFAULT_COOLDOWN, Duration::from_secs),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn observe(
         &mut self,
         now: Instant,
@@ -107,7 +141,7 @@ impl PressureState {
             policy
                 .safety_margin_bytes
                 .saturating_add(policy.runtime_overhead_bytes),
-            policy.pressure_hysteresis_bytes,
+            self.hysteresis_bytes,
         ));
         let mut previous = std::mem::take(&mut self.devices);
         for device in hardware
@@ -130,23 +164,18 @@ impl PressureState {
                 now,
                 device.free_memory_bytes,
                 policy.vram_reserve_bytes,
-                policy.pressure_hysteresis_bytes,
+                self.hysteresis_bytes,
             );
             self.devices.insert(key, reading);
         }
     }
 
-    pub(crate) fn may_reclaim(
-        &self,
-        now: Instant,
-        cooldown: Duration,
-        same_recovery: bool,
-    ) -> bool {
+    pub(crate) fn may_reclaim(&self, now: Instant, same_recovery: bool) -> bool {
         !self.reclaim_in_progress
             && (same_recovery
                 || self
                     .last_eviction
-                    .is_none_or(|then| now.saturating_duration_since(then) >= cooldown))
+                    .is_none_or(|then| now.saturating_duration_since(then) >= self.cooldown))
     }
 
     pub(crate) fn begin_reclaim(&mut self) {
@@ -165,7 +194,7 @@ impl PressureState {
         self.last_decision = Some(decision);
     }
 
-    pub(crate) fn report(&self, now: Instant, policy: &ResourcePolicy) -> ResourcePressure {
+    pub(crate) fn report(&self, now: Instant) -> ResourcePressure {
         ResourcePressure {
             host: self
                 .host
@@ -178,8 +207,7 @@ impl PressureState {
                 })
                 .collect(),
             cooldown_remaining_ms: self.last_eviction.map_or(0, |then| {
-                policy
-                    .pressure_cooldown
+                self.cooldown
                     .saturating_sub(now.saturating_duration_since(then))
                     .as_millis()
             }),
@@ -215,49 +243,36 @@ mod tests {
         let now = Instant::now();
         let policy = ResourcePolicy {
             safety_margin_bytes: 10,
-            pressure_hysteresis_bytes: 4,
-            pressure_cooldown: Duration::from_secs(2),
             ..ResourcePolicy::default()
         };
         let mut hardware = HardwareSnapshot {
             available_ram_bytes: Some(8),
             ..HardwareSnapshot::default()
         };
-        let mut state = PressureState::default();
+        let mut state = PressureState {
+            hysteresis_bytes: 4,
+            ..PressureState::default()
+        };
         state.observe(now, &hardware, &policy);
         hardware.available_ram_bytes = Some(14);
         state.observe(now, &hardware, &policy);
-        assert_eq!(
-            state.report(now, &policy).host.status,
-            MemoryPressure::Pressured
-        );
+        assert_eq!(state.report(now).host.status, MemoryPressure::Pressured);
         hardware.available_ram_bytes = None;
         state.observe(now, &hardware, &policy);
-        assert_eq!(
-            state.report(now, &policy).host.status,
-            MemoryPressure::Stale
-        );
-        assert_eq!(state.report(now, &policy).host.available_bytes, None);
+        assert_eq!(state.report(now).host.status, MemoryPressure::Stale);
+        assert_eq!(state.report(now).host.available_bytes, None);
         hardware.available_ram_bytes = Some(14);
         state.observe(now + REFRESH_INTERVAL, &hardware, &policy);
         assert_eq!(
-            state.report(now + REFRESH_INTERVAL, &policy).host.status,
+            state.report(now + REFRESH_INTERVAL).host.status,
             MemoryPressure::Normal
         );
         state.begin_reclaim();
-        assert!(!state.may_reclaim(now, policy.pressure_cooldown, true));
+        assert!(!state.may_reclaim(now, true));
         state.finish_reclaim(now, true, "fixture eviction".to_owned());
-        assert!(!state.may_reclaim(
-            now + Duration::from_secs(1),
-            policy.pressure_cooldown,
-            false
-        ));
-        assert!(state.may_reclaim(now + Duration::from_secs(1), policy.pressure_cooldown, true));
-        assert!(state.may_reclaim(
-            now + policy.pressure_cooldown,
-            policy.pressure_cooldown,
-            false
-        ));
+        assert!(!state.may_reclaim(now + Duration::from_secs(1), false));
+        assert!(state.may_reclaim(now + Duration::from_secs(1), true));
+        assert!(state.may_reclaim(now + DEFAULT_COOLDOWN, false));
     }
 
     #[test]
@@ -294,7 +309,7 @@ mod tests {
         let now = Instant::now();
         let mut state = PressureState::default();
         state.observe(now, &hardware, &policy);
-        let report = state.report(now, &policy);
+        let report = state.report(now);
         assert_eq!(report.dedicated_devices.len(), 2);
         assert_eq!(
             report.dedicated_devices[0].3.status,
@@ -303,7 +318,7 @@ mod tests {
         assert_eq!(report.dedicated_devices[1].3.status, MemoryPressure::Normal);
         hardware.accelerator_devices[0].free_memory_bytes = None;
         state.observe(now + REFRESH_INTERVAL, &hardware, &policy);
-        let report = state.report(now + REFRESH_INTERVAL, &policy);
+        let report = state.report(now + REFRESH_INTERVAL);
         assert_eq!(report.dedicated_devices[0].3.status, MemoryPressure::Stale);
         assert_eq!(report.dedicated_devices[0].3.available_bytes, None);
     }

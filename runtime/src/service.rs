@@ -105,10 +105,6 @@ pub struct ResourcePolicy {
     pub adaptive_placement: bool,
     /// Whether idle models may be automatically unloaded for a request.
     pub automatic_eviction: bool,
-    /// Additional free bytes needed to exit a pressured state.
-    pub pressure_hysteresis_bytes: u64,
-    /// Cooldown between separate memory-pressure eviction bursts.
-    pub pressure_cooldown: Duration,
     /// Maximum number of idle-model evictions for one request.
     pub recovery_budget: usize,
     /// Maximum queued/admission wait interval.
@@ -133,8 +129,6 @@ impl Default for ResourcePolicy {
             runtime_overhead_bytes: 0,
             adaptive_placement: false,
             automatic_eviction: true,
-            pressure_hysteresis_bytes: 128 * 1_048_576,
-            pressure_cooldown: Duration::from_secs(2),
             recovery_budget: 8,
             admission_timeout: Duration::from_secs(30),
             idle_retention: Duration::ZERO,
@@ -194,18 +188,6 @@ impl ResourcePolicy {
             .and_then(|value| value.to_str().and_then(|value| value.parse().ok()))
         {
             policy.recovery_budget = value;
-        }
-        if let Ok(bytes) = std::env::var("TALVIK_PRESSURE_HYSTERESIS_BYTES")
-            .unwrap_or_default()
-            .parse()
-        {
-            policy.pressure_hysteresis_bytes = bytes;
-        }
-        if let Ok(seconds) = std::env::var("TALVIK_PRESSURE_COOLDOWN_SECONDS")
-            .unwrap_or_default()
-            .parse()
-        {
-            policy.pressure_cooldown = Duration::from_secs(seconds);
         }
         if let Some(value) = std::env::var_os("TALVIK_ADMISSION_TIMEOUT_SECONDS")
             .and_then(|value| value.to_str().and_then(|value| value.parse().ok()))
@@ -315,7 +297,9 @@ impl MarinaRuntime {
             generation_memory: Arc::new(Mutex::new(GenerationMemory::default())),
             active_load_bytes: Arc::new(AtomicU64::new(0)),
             execution: Arc::new(Mutex::new(BTreeMap::new())),
-            pressure: Arc::new(Mutex::new(crate::service_pressure::PressureState::default())),
+            pressure: Arc::new(Mutex::new(
+                crate::service_pressure::PressureState::from_environment(),
+            )),
             pending_generations: Arc::new(Mutex::new(VecDeque::new())),
             resource_policy: ResourcePolicy::from_environment(),
         }
@@ -491,16 +475,6 @@ impl MarinaRuntime {
             .cloned()
     }
 
-    fn observe_pressure(
-        &self,
-        hardware: &HardwareSnapshot,
-    ) -> Option<crate::api::ResourcePressure> {
-        let now = Instant::now();
-        let mut pressure = self.pressure.lock().ok()?;
-        pressure.observe(now, hardware, &self.resource_policy);
-        Some(pressure.report(now, &self.resource_policy))
-    }
-
     fn reclaim_under_pressure(
         &self,
         requested: &str,
@@ -523,7 +497,7 @@ impl MarinaRuntime {
                         .to_owned(),
                 });
             }
-            if !pressure.may_reclaim(now, self.resource_policy.pressure_cooldown, same_recovery) {
+            if !pressure.may_reclaim(now, same_recovery) {
                 pressure.decision("eviction skipped: recovery active or cooling down".to_owned());
                 return Err(RuntimeError::ResourceAdmission {
                     retryable: true,
@@ -2299,7 +2273,6 @@ impl RuntimeService for MarinaRuntime {
         let hardware = self.hardware.snapshot();
         let backend = self.backends.memory_capabilities();
         crate::api::ResourceInventory {
-            pressure: self.observe_pressure(&hardware),
             accounting: self.accounting(&hardware),
             threads: Some(oid_model_runner::execution_config::current_thread_plan()),
             adaptation: Some(crate::hardware::machine::adaptation_inventory(
@@ -2321,6 +2294,16 @@ impl RuntimeService for MarinaRuntime {
             placement: crate::config::placement_config().ok().map(Into::into),
             backend,
         }
+    }
+
+    fn resource_pressure(
+        &self,
+        hardware: &HardwareSnapshot,
+    ) -> Option<crate::api::ResourcePressure> {
+        let now = Instant::now();
+        let mut pressure = self.pressure.lock().ok()?;
+        pressure.observe(now, hardware, &self.resource_policy);
+        Some(pressure.report(now))
     }
 
     fn placement_recommendation(
@@ -2486,7 +2469,7 @@ mod tests {
     #[test]
     fn pressure_recovery_cools_down_between_requests_and_preserves_resident_models() {
         let root = temporary_root("pressure-cooldown");
-        let mut runtime = MarinaRuntime::start_with_backend_and_hardware(
+        let runtime = MarinaRuntime::start_with_backend_and_hardware(
             RuntimeConfig {
                 model_directory: Some(root.join("models")),
                 registry_path: Some(root.join("models.registry")),
@@ -2499,7 +2482,7 @@ mod tests {
                 ..HardwareSnapshot::default()
             }),
         );
-        runtime.resource_policy.pressure_cooldown = Duration::from_secs(3600);
+        runtime.pressure.lock().unwrap().cooldown = Duration::from_secs(3600);
         for id in ["alpha", "beta"] {
             runtime
                 .models
@@ -2536,8 +2519,7 @@ mod tests {
         assert_eq!(runtime.snapshot().loaded_models, resident);
         assert!(
             runtime
-                .resource_inventory()
-                .pressure
+                .resource_pressure(&runtime.hardware())
                 .unwrap()
                 .cooldown_remaining_ms
                 > 0

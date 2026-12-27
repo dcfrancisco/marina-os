@@ -118,8 +118,6 @@ pub struct ResourceInventory {
     pub threads: Option<oid_model_runner::execution_config::ThreadPlan>,
     /// Read-only backend and device evidence collected for adaptation.
     pub adaptation: Option<serde_json::Value>,
-    /// Request-driven memory pressure and recovery diagnostics.
-    pub pressure: Option<ResourcePressure>,
 }
 
 /// One static placement option considered for a registered model.
@@ -415,6 +413,10 @@ pub trait RuntimeService: Send + Sync {
             hardware: self.hardware(),
             ..ResourceInventory::default()
         }
+    }
+    /// Classify pressure from the hardware snapshot used for the resource inventory.
+    fn resource_pressure(&self, _hardware: &HardwareSnapshot) -> Option<ResourcePressure> {
+        None
     }
     /// Evaluate static placement options for a registered model without loading it.
     ///
