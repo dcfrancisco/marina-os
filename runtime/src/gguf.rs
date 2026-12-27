@@ -14,6 +14,7 @@ pub(crate) struct DiscoveryFacts {
     embedding_length: Option<u64>,
     expert_metadata_present: bool,
     split: bool,
+    attention_layout_override: bool,
     alignment: Option<u64>,
     attention: HashMap<String, u64>,
 }
@@ -151,7 +152,7 @@ fn read_metadata<R: Read>(mut reader: R) -> io::Result<(DiscoveryFacts, u64)> {
         let kind = u32::try_from(number(&mut reader, 4)?).unwrap_or(u32::MAX);
         let data = value(&mut reader, kind)?;
         if (key == "general.architecture" && kind == 8)
-            || (key.contains(".attention.") && matches!(kind, 0 | 2 | 4 | 10))
+            || key.contains(".attention.")
             || key == "general.alignment"
             || (key == "general.file_type" && kind == 4)
             || (key.ends_with(".context_length") && matches!(kind, 0 | 2 | 4 | 10))
@@ -160,7 +161,11 @@ fn read_metadata<R: Read>(mut reader: R) -> io::Result<(DiscoveryFacts, u64)> {
             || key.ends_with(".expert_count")
             || key.ends_with(".expert_used_count")
         {
-            let data = if (key == "general.alignment" && kind != 4)
+            let data = if key.contains(".attention.") && !matches!(kind, 0 | 2 | 4 | 10) {
+                // Preserve malformed values. Missing dimensions and malformed
+                // dimensions have different implications for admission.
+                Some("0".to_owned())
+            } else if (key == "general.alignment" && kind != 4)
                 || ((key.ends_with(".expert_count") || key.ends_with(".expert_used_count"))
                     && !matches!(kind, 0 | 2 | 4 | 10))
             {
@@ -212,6 +217,11 @@ fn read_metadata<R: Read>(mut reader: R) -> io::Result<(DiscoveryFacts, u64)> {
                     .filter(|v| v.is_power_of_two()),
             },
             split: keys.iter().any(|key| key.starts_with("split.")),
+            attention_layout_override: architecture.as_ref().is_some_and(|arch| {
+                ["sliding_window", "sliding_window_pattern"]
+                    .iter()
+                    .any(|key| keys.contains(&format!("{arch}.attention.{key}")))
+            }),
             architecture: architecture.clone(),
             context,
             block_count: expert_value("block_count").and_then(|v| v.parse().ok()),
@@ -305,7 +315,7 @@ pub(crate) fn kv_bytes_per_token(path: &Path) -> io::Result<Option<u64>> {
 // require their own allocation model and intentionally remain unknown.
 pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
     let arch = facts.architecture.as_deref()?;
-    if !matches!(arch, "qwen2" | "llama") {
+    if !matches!(arch, "qwen2" | "llama" | "qwen3") {
         return None;
     }
     let get = |suffix: &str| {
@@ -321,7 +331,7 @@ pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
         return None;
     }
     let embedding = facts.embedding_length?;
-    if embedding == 0 || embedding % heads != 0 {
+    if embedding == 0 || (arch != "qwen3" && embedding % heads != 0) {
         return None;
     }
     let dimension = |suffix: &str| match facts.attention.get(&format!("{arch}.attention.{suffix}"))
@@ -330,11 +340,27 @@ pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
         Some(value) => Some(*value),
         None => Some(embedding / heads),
     };
-    let key = dimension("key_length")?;
-    let value = dimension("value_length")?;
+    let (key, value) = if arch == "qwen3" {
+        // Dense Qwen3 has explicit head widths that may differ from
+        // embedding_length / head_count. Do not borrow widths from Qwen2.
+        if facts.attention_layout_override || has_non_dense_expert_metadata(facts) {
+            return None;
+        }
+        (get("key_length")?, get("value_length")?)
+    } else {
+        (dimension("key_length")?, dimension("value_length")?)
+    };
     key.checked_add(value)?
         .checked_mul(kv_heads)?
         .checked_mul(facts.block_count.filter(|n| *n > 0)?.checked_mul(2)?)
+}
+
+fn has_non_dense_expert_metadata(facts: &DiscoveryFacts) -> bool {
+    facts.expert_metadata_present
+        && facts
+            .experts
+            .as_ref()
+            .is_none_or(|info| info.kind != "dense")
 }
 
 /// Sizes from the pinned ggml type definitions; unsupported types stay unknown.
@@ -483,13 +509,13 @@ pub(crate) fn inspect_layer_footprint(path: &Path) -> io::Result<Option<LayerFoo
     else {
         return Ok(None);
     };
+    let arch = facts.architecture.as_deref();
     if facts.split
-        || !matches!(facts.architecture.as_deref(), Some("llama" | "qwen2"))
-        || (facts.expert_metadata_present
-            && facts
-                .experts
-                .as_ref()
-                .is_none_or(|info| info.kind != "dense"))
+        || !matches!(arch, Some("llama" | "qwen2" | "qwen3"))
+        || has_non_dense_expert_metadata(&facts)
+        || (arch == Some("qwen3")
+            && (estimate_kv(&facts).is_none()
+                || tensors.iter().any(|tensor| is_expert_tensor(&tensor.name))))
     {
         return Ok(None);
     }
@@ -538,6 +564,12 @@ pub(crate) fn inspect_layer_footprint(path: &Path) -> io::Result<Option<LayerFoo
         (initial.len() == footprint.file_bytes && footprint.still_matches(path))
             .then_some(footprint),
     )
+}
+
+fn is_expert_tensor(name: &str) -> bool {
+    ["expert", "exps", "router", "ffn_gate_inp"]
+        .iter()
+        .any(|marker| name.contains(marker))
 }
 
 /// Gemma 4 FFN structure checked against llama.cpp e4b6c8ca6a6e8da70248da30709e897e7cc8615e.
@@ -622,9 +654,7 @@ pub(crate) fn classify_experts(
     }
     // Orphaned, out-of-range or unrecognized expert/router names defeat dense inference.
     if tensors.iter().any(|tensor| {
-        ["expert", "exps", "router", "ffn_gate_inp"]
-            .iter()
-            .any(|marker| tensor.name.contains(marker))
+        is_expert_tensor(&tensor.name)
             && !recognized.contains(&tensor.name)
             && !tensor
                 .name
@@ -1033,16 +1063,78 @@ mod tests {
                 bytes.extend_from_slice(&value.to_le_bytes()[..if *kind == 10 { 8 } else { 4 }]);
             }
         }
-        for (name, shape) in tensors {
+        for (index, (name, shape)) in tensors.iter().enumerate() {
             text(&mut bytes, name);
             bytes.extend_from_slice(&u32::try_from(shape.len()).unwrap().to_le_bytes());
             for size in *shape {
                 bytes.extend_from_slice(&size.to_le_bytes());
             }
             bytes.extend_from_slice(&0_u32.to_le_bytes());
-            bytes.extend_from_slice(&0_u64.to_le_bytes());
+            bytes.extend_from_slice(&(32 * u64::try_from(index).unwrap()).to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn qwen3_static_placement_requires_explicit_head_widths_and_complete_dense_weights() {
+        let path = std::env::temp_dir().join(format!(
+            "talvik-qwen3-placement-{}.gguf",
+            std::process::id()
+        ));
+        let metadata = [
+            ("qwen3.block_count", 4, 3),
+            ("qwen3.embedding_length", 4, 2560),
+            ("qwen3.attention.head_count", 4, 32),
+            ("qwen3.attention.head_count_kv", 4, 8),
+            ("qwen3.attention.key_length", 4, 128),
+            ("qwen3.attention.value_length", 4, 128),
+        ];
+        let tensors: &[(&str, &[u64])] = &[
+            ("blk.0.attn_q.weight", &[1]),
+            ("blk.1.attn_q.weight", &[2]),
+            ("blk.2.attn_q.weight", &[3]),
+        ];
+        let write_fixture = |architecture,
+                             metadata: &[(&str, u32, u64)],
+                             tensors: &[(&str, &[u64])],
+                             unsupported| {
+            let mut bytes = expert_fixture(architecture, metadata, tensors);
+            if unsupported {
+                let kind = bytes.len() - 12;
+                bytes[kind..kind + 4].copy_from_slice(&999_u32.to_le_bytes());
+            }
+            let aligned = (bytes.len() + 31) & !31;
+            bytes.resize(aligned + 32 * tensors.len(), 0);
+            std::fs::write(&path, bytes).unwrap();
+        };
+        write_fixture("qwen3", &metadata, tensors, false);
+        assert_eq!(super::kv_bytes_per_token(&path).unwrap(), Some(12_288));
+        let footprint = super::inspect_layer_footprint(&path).unwrap().unwrap();
+        assert_eq!(footprint.largest_layers, vec![12, 20, 24]);
+
+        let mut malformed = metadata;
+        malformed[4].1 = 8;
+        write_fixture("qwen3", &malformed, tensors, false);
+        assert_eq!(super::kv_bytes_per_token(&path).unwrap(), None);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        write_fixture("qwen3", &metadata[..5], tensors, false);
+        assert_eq!(super::kv_bytes_per_token(&path).unwrap(), None);
+
+        let mut sliding = metadata.to_vec();
+        sliding.push(("qwen3.attention.sliding_window", 4, 256));
+        write_fixture("qwen3", &sliding, tensors, false);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        let mut expert = tensors.to_vec();
+        expert[2].0 = "blk.2.ffn_down_exps.weight";
+        write_fixture("qwen3", &metadata, &expert, false);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        write_fixture("qwen3", &metadata, tensors, true);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        write_fixture("qwen3", &metadata, &tensors[..2], false);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        write_fixture("qwen35", &metadata, tensors, false);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

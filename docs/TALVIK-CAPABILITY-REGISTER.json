@@ -1073,15 +1073,19 @@
         "WP-0100"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Partial precursor. Automatic placement can apply bounded static hybrid offload for verified groups in supported GGUF headers. Existing CPU fallback policy applies. Runtime tensor movement remains open.",
-      "source_references": [],
+      "implementation_evidence": "Partial precursor. `runtime/src/gguf.rs` supports bounded static hybrid offload for verified groups in Llama, Qwen2 and dense Qwen3 headers. Offline `tests::qwen3_static_placement_requires_explicit_head_widths_and_complete_dense_weights` passed. Existing CPU fallback policy applies. Runtime tensor movement remains open.",
+      "source_references": [
+        "runtime/src/gguf.rs"
+      ],
       "acceptance_criteria": "Observed placement changes with rollback, stable output and truthful metrics",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "tests::qwen3_static_placement_requires_explicit_head_widths_and_complete_dense_weights"
+      ],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Partial precursor. Automatic placement can apply bounded static hybrid offload for verified groups in supported GGUF headers. Existing CPU fallback policy applies. Runtime tensor movement remains open.",
+      "outstanding_limitations": "Partial precursor. `runtime/src/gguf.rs` supports bounded static hybrid offload for verified groups in Llama, Qwen2 and dense Qwen3 headers. Offline `tests::qwen3_static_placement_requires_explicit_head_widths_and_complete_dense_weights` passed. Existing CPU fallback policy applies. Runtime tensor movement remains open.",
       "dependencies": [],
       "approved_change": null
     },

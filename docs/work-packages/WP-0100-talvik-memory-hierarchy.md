@@ -193,6 +193,22 @@ transfer across supported tiers with bounded pressure and recovery. Native
 load and target qualification, GPU containers, native embeddings and
 packaged SDKs, exact native revision and MarinaOS M0 remain open.
 
+### Dense Qwen3 static placement
+
+Single-file dense `qwen3` headers can use the same bounded layer placement
+with explicitly declared K and V widths, scalar head counts and complete
+tensor extents. Qwen3 head width can differ from embedding width divided by
+query heads. Expert tensor markers or metadata, sliding-window declarations,
+unsupported tensor types and incomplete layer groups keep automatic partial
+placement unavailable. Qwen3.5, Gemma, Mistral, DeepSeek and GPT-OSS require
+separate evidence for cache layout, tensor grouping and backend execution.
+Historical Qwen3 execution evidence does not qualify this placement path.
+
+Thirteen GGUF fixture tests and the existing automatic partial offload
+regression passed offline, with scoped strict Clippy. The real-artifact
+fixture remained ignored. This is a static estimate and does not close
+native Qwen3 allocation or CAP-042 transfer qualification.
+
 Nineteen focused locked offline checks passed on the Phenom. They cover
 validated and incomplete tensor groups, stale artifact and device evidence,
 VRAM and host limits, explicit overrides, legacy CPU and shared-device
