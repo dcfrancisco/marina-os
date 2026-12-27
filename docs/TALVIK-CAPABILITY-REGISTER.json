@@ -1526,19 +1526,20 @@
         "WP-0100"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Partial. Dense historical results and MoE header inspection exist. `runtime/src/gguf.rs` separates verified Gemma 4 shared and routed payloads and estimates the logical per-token working set from declared top-k. Offline `tests::gemma4_expert_payload_counts_shared_and_routed_weights_without_reducing_admission` passed. Expert access and actual residency remain unobserved.",
+      "implementation_evidence": "Partial. Dense historical results and MoE header inspection exist. `runtime/src/gguf.rs` separates verified Gemma 4 shared and routed payloads and estimates the logical per-token working set from declared top-k. The routed-only Qwen3 MoE layout adds full-attention F16 KV and unfused expert payload evidence. Offline `tests::gemma4_expert_payload_counts_shared_and_routed_weights_without_reducing_admission` and `tests::qwen3_moe_accounts_for_declared_attention_and_unfused_routed_weights` passed. Expert access and actual residency remain unobserved.",
       "source_references": [
         "runtime/src/gguf.rs"
       ],
       "acceptance_criteria": "Execute compatible dense and real MoE fixtures; observe per-expert activation and stable output without treating artifact metadata as execution evidence.",
       "acceptance_subcriteria": {},
       "test_references": [
-        "tests::gemma4_expert_payload_counts_shared_and_routed_weights_without_reducing_admission"
+        "tests::gemma4_expert_payload_counts_shared_and_routed_weights_without_reducing_admission",
+        "tests::qwen3_moe_accounts_for_declared_attention_and_unfused_routed_weights"
       ],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Partial. Dense historical results and MoE header inspection exist. `runtime/src/gguf.rs` separates verified Gemma 4 shared and routed payloads and estimates the logical per-token working set from declared top-k. Offline `tests::gemma4_expert_payload_counts_shared_and_routed_weights_without_reducing_admission` passed. Expert access and actual residency remain unobserved.",
+      "outstanding_limitations": "Partial. Dense historical results and MoE header inspection exist. `runtime/src/gguf.rs` separates verified Gemma 4 shared and routed payloads and estimates the logical per-token working set from declared top-k. The routed-only Qwen3 MoE layout adds full-attention F16 KV and unfused expert payload evidence. Offline `tests::gemma4_expert_payload_counts_shared_and_routed_weights_without_reducing_admission` and `tests::qwen3_moe_accounts_for_declared_attention_and_unfused_routed_weights` passed. Expert access and actual residency remain unobserved.",
       "dependencies": [],
       "approved_change": null
     },

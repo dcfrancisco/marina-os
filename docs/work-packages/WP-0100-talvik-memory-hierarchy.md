@@ -296,6 +296,23 @@ native expert residency, or cache mechanism were introduced.
 Fourteen GGUF fixture tests and the daemon storage diagnostic passed offline.
 The real-artifact fixture remained ignored.
 
+### Qwen3 MoE resource evidence
+
+For a single-file `qwen3moe` header with valid routing counts and explicit,
+scalar full-attention dimensions, Talvik estimates F16 KV payload for the
+existing context reservation. The artifact diagnostic adds per-token routed
+weight evidence only when every repeating block has the recognized unfused
+router and expert weight shapes and storage extents validate. Unknown or
+alternate layouts do not gain selective offload or expert-size-based
+admission. Model admission continues to budget the whole artifact.
+
+The installed binary contains the Qwen3 MoE architecture name, declared
+count checks, and corresponding tensor and attention key names. Actual
+model loads, expert access, KV allocation and the `b12060` contract remain
+unverified. Qwen2 MoE, other Qwen MoE variants, additional Gemma, Mistral,
+Mixtral, DeepSeek and GPT-OSS still need their own layout evidence. Fifteen
+GGUF fixtures and the daemon storage diagnostic passed offline.
+
 ### Idle-context reclamation before model eviction
 
 With `TALVIK_RECLAIM_IDLE_CONTEXTS=1` and automatic eviction enabled, one

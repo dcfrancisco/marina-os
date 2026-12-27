@@ -218,9 +218,16 @@ fn read_metadata<R: Read>(mut reader: R) -> io::Result<(DiscoveryFacts, u64)> {
             },
             split: keys.iter().any(|key| key.starts_with("split.")),
             attention_layout_override: architecture.as_ref().is_some_and(|arch| {
-                ["sliding_window", "sliding_window_pattern"]
-                    .iter()
-                    .any(|key| keys.contains(&format!("{arch}.attention.{key}")))
+                [
+                    "sliding_window",
+                    "sliding_window_pattern",
+                    "key_length_swa",
+                    "value_length_swa",
+                    "key_length_mla",
+                    "value_length_mla",
+                ]
+                .iter()
+                .any(|key| keys.contains(&format!("{arch}.attention.{key}")))
             }),
             architecture: architecture.clone(),
             context,
@@ -315,7 +322,7 @@ pub(crate) fn kv_bytes_per_token(path: &Path) -> io::Result<Option<u64>> {
 // require their own allocation model and intentionally remain unknown.
 pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
     let arch = facts.architecture.as_deref()?;
-    if !matches!(arch, "qwen2" | "llama" | "qwen3") {
+    if !matches!(arch, "qwen2" | "llama" | "qwen3" | "qwen3moe") {
         return None;
     }
     let get = |suffix: &str| {
@@ -331,7 +338,8 @@ pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
         return None;
     }
     let embedding = facts.embedding_length?;
-    if embedding == 0 || (arch != "qwen3" && embedding % heads != 0) {
+    let explicit_widths = matches!(arch, "qwen3" | "qwen3moe");
+    if embedding == 0 || (!explicit_widths && embedding % heads != 0) {
         return None;
     }
     let dimension = |suffix: &str| match facts.attention.get(&format!("{arch}.attention.{suffix}"))
@@ -340,10 +348,14 @@ pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
         Some(value) => Some(*value),
         None => Some(embedding / heads),
     };
-    let (key, value) = if arch == "qwen3" {
-        // Dense Qwen3 has explicit head widths that may differ from
+    let (key, value) = if explicit_widths {
+        // Qwen3 has explicit head widths that may differ from
         // embedding_length / head_count. Do not borrow widths from Qwen2.
-        if facts.attention_layout_override || has_non_dense_expert_metadata(facts) {
+        if facts.attention_layout_override
+            || (arch == "qwen3" && has_non_dense_expert_metadata(facts))
+            || (arch == "qwen3moe"
+                && (facts.split || declared_moe_counts(facts.experts.as_ref()?).is_none()))
+        {
             return None;
         }
         (get("key_length")?, get("value_length")?)
@@ -361,6 +373,13 @@ fn has_non_dense_expert_metadata(facts: &DiscoveryFacts) -> bool {
             .experts
             .as_ref()
             .is_none_or(|info| info.kind != "dense")
+}
+
+fn declared_moe_counts(info: &oid_model_runner::ExpertInfo) -> Option<(u32, u32)> {
+    match (info.kind, info.expert_count, info.experts_per_token) {
+        ("moe", Some(count @ 1..), Some(active @ 1..)) if active <= count => Some((count, active)),
+        _ => None,
+    }
 }
 
 /// Sizes from the pinned ggml type definitions; unsupported types stay unknown.
@@ -409,21 +428,20 @@ pub(crate) fn inspect_memory(path: &Path) -> io::Result<crate::models::ArtifactM
 
     let (facts, tensors, header_end, file_len) = read_tensor_headers(path)?;
     let f16_kv_bytes_per_token = estimate_kv(&facts);
-    let mut routed_blocks = HashSet::new();
-    let mut counts = None;
-    if facts.architecture.as_deref() == Some("gemma4") && !facts.split {
-        let experts = classify_experts(&facts, &tensors);
-        if let (Some(count @ 1..), Some(active @ 1..)) =
-            (experts.expert_count, experts.experts_per_token)
-        {
-            counts = Some((count, active));
-            routed_blocks.extend(
-                tensors
-                    .iter()
-                    .filter_map(|tensor| tensor.name.strip_suffix(".ffn_gate_inp.weight")),
-            );
+    let counts = match facts.architecture.as_deref() {
+        Some("gemma4") if !facts.split => declared_moe_counts(&classify_experts(&facts, &tensors)),
+        Some("qwen3moe") if f16_kv_bytes_per_token.is_some() => {
+            qwen3_moe_group_counts(&facts, &tensors)
         }
-    }
+        _ => None,
+    };
+    let routed_blocks: HashSet<_> = tensors
+        .iter()
+        .filter_map(|tensor| {
+            counts?;
+            tensor.name.strip_suffix(".ffn_gate_inp.weight")
+        })
+        .collect();
     let mut routed_weight_bytes = 0;
     let mut shared_weight_bytes = 0;
     let mut fused = HashSet::new();
@@ -485,6 +503,56 @@ pub(crate) fn inspect_memory(path: &Path) -> io::Result<crate::models::ArtifactM
         f16_kv_bytes_per_token,
         expert_payload,
     })
+}
+
+fn qwen3_moe_group_counts(
+    facts: &DiscoveryFacts,
+    tensors: &[crate::models::GgufTensorInfo],
+) -> Option<(u32, u32)> {
+    let counts = declared_moe_counts(facts.experts.as_ref()?)?;
+    let (blocks, embedding) = (facts.block_count?, facts.embedding_length?);
+    if !(1..=4096).contains(&blocks) {
+        return None;
+    }
+    let shapes = tensors
+        .iter()
+        .map(|tensor| (tensor.name.as_str(), tensor.shape.as_slice()))
+        .collect::<HashMap<_, _>>();
+    let count = u64::from(counts.0);
+    let mut recognized = HashSet::new();
+    for layer in 0..blocks {
+        let name = |suffix: &str| format!("blk.{layer}.ffn_{suffix}.weight");
+        let shape = |suffix: &str| shapes.get(name(suffix).as_str()).copied();
+        if shape("gate_inp") != Some(&[embedding, count]) {
+            return None;
+        }
+        if ["gate", "up", "down"]
+            .into_iter()
+            .any(|suffix| shape(suffix).is_some())
+        {
+            return None;
+        }
+        let [ff, output, experts] = shape("down_exps")? else {
+            return None;
+        };
+        if *output != embedding
+            || *experts != count
+            || shape("gate_exps") != Some(&[embedding, *ff, count])
+            || shape("up_exps") != Some(&[embedding, *ff, count])
+        {
+            return None;
+        }
+        recognized.extend(["gate_inp", "down_exps", "gate_exps", "up_exps"].map(name));
+    }
+    // This is the routed-only, unfused Qwen3 MoE layout. Preserve unknown
+    // for alternate router blocks, expert tensor names or shared experts.
+    tensors
+        .iter()
+        .all(|tensor| {
+            !tensor.name.contains("_shexp")
+                && (!is_expert_tensor(&tensor.name) || recognized.contains(&tensor.name))
+        })
+        .then_some(counts)
 }
 
 fn validate_storage(
@@ -1279,6 +1347,73 @@ mod tests {
             .is_none());
         std::fs::write(&path, &complete[..complete.len() - 32]).unwrap();
         assert!(super::inspect_memory(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn qwen3_moe_accounts_for_declared_attention_and_unfused_routed_weights() {
+        let path =
+            std::env::temp_dir().join(format!("talvik-qwen3-moe-{}.gguf", std::process::id()));
+        let metadata = [
+            ("qwen3moe.block_count", 4, 2),
+            ("qwen3moe.embedding_length", 4, 1),
+            ("qwen3moe.attention.head_count", 4, 4),
+            ("qwen3moe.attention.head_count_kv", 4, 2),
+            ("qwen3moe.attention.key_length", 4, 32),
+            ("qwen3moe.attention.value_length", 4, 32),
+            ("qwen3moe.expert_count", 4, 4),
+            ("qwen3moe.expert_used_count", 4, 2),
+        ];
+        let tensors: &[(&str, &[u64])] = &[
+            ("blk.0.ffn_gate_inp.weight", &[1, 4]),
+            ("blk.0.ffn_gate_exps.weight", &[1, 1, 4]),
+            ("blk.0.ffn_up_exps.weight", &[1, 1, 4]),
+            ("blk.0.ffn_down_exps.weight", &[1, 1, 4]),
+            ("blk.1.ffn_gate_inp.weight", &[1, 4]),
+            ("blk.1.ffn_gate_exps.weight", &[1, 1, 4]),
+            ("blk.1.ffn_up_exps.weight", &[1, 1, 4]),
+            ("blk.1.ffn_down_exps.weight", &[1, 1, 4]),
+            ("other.weight", &[1]),
+        ];
+        let write = |metadata: &[(&str, u32, u64)], tensors: &[(&str, &[u64])]| {
+            let mut bytes = expert_fixture("qwen3moe", metadata, tensors);
+            let aligned = (bytes.len() + 31) & !31;
+            bytes.resize(aligned + 32 * tensors.len(), 0);
+            std::fs::write(&path, bytes).unwrap();
+        };
+        write(&metadata, tensors);
+        let evidence = super::inspect_memory(&path).unwrap();
+        assert_eq!(evidence.f16_kv_bytes_per_token, Some(512));
+        assert_eq!(evidence.storage.tensor_bytes, Some(132));
+        let expert = evidence.expert_payload.unwrap();
+        assert_eq!(expert.routed_weight_bytes, 96);
+        assert_eq!(expert.active_weight_payload_bytes, 84);
+        assert_eq!(expert.shared_weight_bytes, 0);
+        assert_eq!(expert.routed_blocks, 2);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+
+        let mut limited = metadata.to_vec();
+        limited.push(("qwen3moe.attention.key_length_mla", 4, 1));
+        for variant in [&metadata[..7], &limited] {
+            write(variant, tensors);
+            let unknown = super::inspect_memory(&path).unwrap();
+            assert!(unknown.f16_kv_bytes_per_token.is_none());
+            assert!(unknown.expert_payload.is_none());
+        }
+        let mut malformed = tensors.to_vec();
+        malformed[3].1 = &[1, 1, 3];
+        write(&metadata, &malformed);
+        assert!(super::inspect_memory(&path)
+            .unwrap()
+            .expert_payload
+            .is_none());
+        malformed[3] = tensors[3];
+        malformed.push(("blk.0.ffn_gate_shexp.weight", &[1, 1]));
+        write(&metadata, &malformed);
+        assert!(super::inspect_memory(&path)
+            .unwrap()
+            .expert_payload
+            .is_none());
         std::fs::remove_file(path).unwrap();
     }
 
