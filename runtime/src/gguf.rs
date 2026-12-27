@@ -632,6 +632,7 @@ pub(crate) struct LayerFootprint {
     pub(crate) file_bytes: u64,
     // Prefix sums of the largest repeating groups. Does not assume homogeneous layers.
     pub(crate) largest_layers: Vec<u64>,
+    pub(crate) ordered_layers: Vec<u64>,
     pub(crate) other_bytes: u64,
     pub(crate) modified: Option<std::time::SystemTime>,
 }
@@ -698,6 +699,7 @@ pub(crate) fn inspect_layer_footprint(path: &Path) -> io::Result<Option<LayerFoo
     else {
         return Ok(None);
     };
+    let ordered_layers = groups.clone();
     groups.sort_unstable_by(|left, right| right.cmp(left));
     let mut sum = 0;
     for group in &mut groups {
@@ -708,6 +710,7 @@ pub(crate) fn inspect_layer_footprint(path: &Path) -> io::Result<Option<LayerFoo
         tensor_bytes,
         file_bytes: storage.file_bytes,
         largest_layers: groups,
+        ordered_layers,
         other_bytes,
         modified: initial.modified().ok(),
     };

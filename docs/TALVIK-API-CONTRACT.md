@@ -126,6 +126,12 @@ limit, and bounded recovery. The opt-in GPU check uses conservative context
 and overhead estimates in its device envelope. A fallback appears in
 existing placement diagnostics with the admission reason.
 
+On eligible multi-accelerator hosts, `layer_split_preview` can report a
+dense Qwen3 layer-split estimate. It lists independently derived weight and
+KV bounds, applicable resident reservations and the ordered split weights.
+`execution_enabled` is false. A rejected preview carries the reason and
+does not change the existing load path.
+
 The placement route includes an additive `validated_execution_preview` or
 `execution_rejection`. The preview shows the live selection, alternatives
 considered, and the ceilings used. Each actual load validates a fresh plan.

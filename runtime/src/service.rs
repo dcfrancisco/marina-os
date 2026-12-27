@@ -781,44 +781,42 @@ fn model_may_use_dedicated_vram(model: &LoadedModel, hardware: &HardwareSnapshot
     matches.peek().is_none() || matches.any(|device| device.shared_memory != Some(true))
 }
 
-fn device_reservation_inventory<'a>(
+#[derive(Default)]
+struct DeviceReservation {
+    models: usize,
+    weight_bound: u64,
+    context_bound: u64,
+    unknown_weights: usize,
+}
+
+impl DeviceReservation {
+    fn record(&mut self, model: &LoadedModel, memory: &GenerationMemory) {
+        let bytes = model.gpu_memory_bytes.unwrap_or(model.memory_bytes);
+        self.models += 1;
+        self.weight_bound = self.weight_bound.saturating_add(bytes);
+        self.context_bound = self
+            .context_bound
+            .saturating_add(memory.model_context_bound(&model.model_id));
+        self.unknown_weights += usize::from(bytes == 0);
+    }
+    fn report(&self) -> serde_json::Value {
+        serde_json::json!({
+            "resident_models": self.models,
+            "weight_bound_bytes": self.weight_bound,
+            "context_bound_bytes": self.context_bound,
+            "unknown_weight_models": self.unknown_weights,
+        })
+    }
+}
+
+fn device_reservations<'a>(
     hardware: &HardwareSnapshot,
     models: impl Iterator<Item = &'a LoadedModel>,
     memory: &GenerationMemory,
-) -> serde_json::Value {
-    use oid_model_runner::ExecutionBackend;
-    use serde_json::json;
-
-    #[derive(Default)]
-    struct Reservation {
-        models: usize,
-        weight_bound: u64,
-        context_bound: u64,
-        unknown_weights: usize,
-    }
-    impl Reservation {
-        fn record(&mut self, model: &LoadedModel, memory: &GenerationMemory) {
-            let bytes = model.gpu_memory_bytes.unwrap_or(model.memory_bytes);
-            self.models += 1;
-            self.weight_bound = self.weight_bound.saturating_add(bytes);
-            self.context_bound = self
-                .context_bound
-                .saturating_add(memory.model_context_bound(&model.model_id));
-            self.unknown_weights += usize::from(bytes == 0);
-        }
-        fn report(&self) -> serde_json::Value {
-            json!({
-                "resident_models": self.models,
-                "weight_bound_bytes": self.weight_bound,
-                "context_bound_bytes": self.context_bound,
-                "unknown_weight_models": self.unknown_weights,
-            })
-        }
-    }
-
+) -> (BTreeMap<usize, DeviceReservation>, DeviceReservation) {
     let devices = &hardware.accelerator_devices;
-    let mut reservations = BTreeMap::<usize, Reservation>::new();
-    let mut unattributed = Reservation::default();
+    let mut reservations = BTreeMap::<usize, DeviceReservation>::new();
+    let mut unattributed = DeviceReservation::default();
     for model in models.filter(|model| model_may_use_dedicated_vram(model, hardware)) {
         let unique_dedicated = model.placement.as_ref().and_then(|placement| {
             let mut matching = devices.iter().enumerate().filter(|(_, device)| {
@@ -836,6 +834,19 @@ fn device_reservation_inventory<'a>(
             unattributed.record(model, memory);
         }
     }
+    (reservations, unattributed)
+}
+
+fn device_reservation_inventory<'a>(
+    hardware: &HardwareSnapshot,
+    models: impl Iterator<Item = &'a LoadedModel>,
+    memory: &GenerationMemory,
+) -> serde_json::Value {
+    use oid_model_runner::ExecutionBackend;
+    use serde_json::json;
+
+    let (reservations, unattributed) = device_reservations(hardware, models, memory);
+    let devices = &hardware.accelerator_devices;
     let pools: Vec<_> = devices
         .iter()
         .enumerate()
@@ -855,9 +866,10 @@ fn device_reservation_inventory<'a>(
                     .count()
                     == 1)
                 .then(|| {
-                    reservations
-                        .get(&index)
-                        .map_or_else(|| Reservation::default().report(), Reservation::report)
+                    reservations.get(&index).map_or_else(
+                        || DeviceReservation::default().report(),
+                        DeviceReservation::report,
+                    )
                 });
             json!({
                 "index": index,
@@ -1002,7 +1014,133 @@ struct PlacementEvaluation<'a> {
     context_bytes: u64,
 }
 
+impl MarinaRuntime {
+    fn layer_split_preview(
+        &self,
+        evaluation: &PlacementEvaluation<'_>,
+        configured: &oid_model_runner::PlacementRequest,
+        footprint: Option<&crate::gguf::LayerFootprint>,
+        facts: &crate::gguf::DiscoveryFacts,
+    ) -> Result<Option<serde_json::Value>, &'static str> {
+        use oid_model_runner::ExecutionBackend;
+
+        // Preserve operator-pinned layer counts and the existing portable route.
+        if configured.gpu_layers.is_some() {
+            return Ok(None);
+        }
+        let hardware = evaluation.hardware;
+        let Ok(backend) = oid_llama_cpp_adapter::LlamaCppModelRunner::planned_backend(
+            configured,
+            &hardware.accelerator_devices,
+        ) else {
+            return Ok(None);
+        };
+        if backend == ExecutionBackend::Cpu
+            || unique_gpu_routes(&hardware.accelerator_devices, backend)
+                .take(2)
+                .count()
+                < 2
+        {
+            return Ok(None);
+        }
+        // The pinned Qwen3 implementation uses uniform full-attention KV.
+        // Require explicit block and KV metadata from the validated artifact.
+        let footprint = footprint
+            .filter(|footprint| {
+                facts.architecture.as_deref() == Some("qwen3")
+                    && facts
+                        .context
+                        .is_some_and(|limit| limit >= u64::from(DEFAULT_CONTEXT_SIZE))
+                    && !footprint.ordered_layers.is_empty()
+            })
+            .ok_or(
+                "layer split requires validated dense Qwen3 weights and full-attention KV evidence",
+            )?;
+        evaluation
+            .host_load_check()
+            .map_err(|_| "host preflight rejected the split candidate")?;
+        if evaluation.accounting.active_load_bytes > 0 {
+            return Err("a model load reservation is active; refresh placement after it finishes");
+        }
+        let memory = self
+            .generation_memory
+            .lock()
+            .map_err(|_| "context reservations unavailable")?;
+        let loaded = self
+            .loaded
+            .lock()
+            .map_err(|_| "resident reservations unavailable")?;
+        let (reservations, unattributed) = device_reservations(hardware, loaded.values(), &memory);
+        drop(loaded);
+        drop(memory);
+        if unattributed.models > 0
+            || reservations
+                .values()
+                .any(|reserved| reserved.unknown_weights > 0)
+        {
+            return Err("dedicated resident reservations cannot be safely attributed");
+        }
+        let mut devices = Vec::new();
+        for device in unique_gpu_routes(&hardware.accelerator_devices, backend) {
+            let (Some(false), Some(available), Some(total)) = (
+                device.shared_memory,
+                device.free_memory_bytes,
+                device.total_memory_bytes,
+            ) else {
+                continue;
+            };
+            // The route iterates borrowed entries in the same hardware snapshot.
+            let index = hardware
+                .accelerator_devices
+                .iter()
+                .position(|entry| std::ptr::eq(entry, device))
+                .ok_or("device identity changed during preview")?;
+            let resident_bound = reservations.get(&index).map_or(0, |reserved| {
+                reserved.weight_bound.saturating_add(reserved.context_bound)
+            });
+            devices.push(crate::layer_split::DeviceBudget {
+                name: &device.name,
+                available_bytes: available,
+                total_bytes: total,
+                resident_bound,
+            });
+        }
+        let input = evaluation.split_input(footprint)?;
+        let mut preview = crate::layer_split::preview(&input, &devices)?;
+        preview["backend"] = serde_json::json!(backend.as_str());
+        preview["context_tokens"] = serde_json::json!(DEFAULT_CONTEXT_SIZE);
+        Ok(Some(preview))
+    }
+}
+
 impl PlacementEvaluation<'_> {
+    fn split_input<'a>(
+        &self,
+        footprint: &'a crate::gguf::LayerFootprint,
+    ) -> Result<crate::layer_split::SplitInput<'a>, &'static str> {
+        let resident = self
+            .accounting
+            .dedicated_vram_weight_bound_bytes
+            .saturating_add(self.accounting.dedicated_vram_context_bound_bytes);
+        Ok(crate::layer_split::SplitInput {
+            layer_weights: &footprint.ordered_layers,
+            output_weight_bound: footprint
+                .other_bytes
+                .checked_add(self.model_bytes.saturating_sub(footprint.tensor_bytes))
+                .ok_or("non-layer weight bound overflow")?,
+            kv_per_layer: self
+                .context_bytes
+                .div_ceil(footprint.ordered_layers.len() as u64),
+            peak_percent: self.policy.load_peak_percent,
+            reserve: self.policy.vram_reserve_bytes,
+            runtime_overhead: self.policy.runtime_overhead_bytes,
+            aggregate_headroom: self
+                .policy
+                .gpu_memory_budget_bytes
+                .map_or(u64::MAX, |budget| budget.saturating_sub(resident)),
+        })
+    }
+
     fn executable(
         &self,
         configured: &oid_model_runner::PlacementRequest,
@@ -2477,6 +2615,13 @@ impl RuntimeService for MarinaRuntime {
         &self,
         id: &str,
     ) -> Result<crate::api::PlacementRecommendation, RuntimeError> {
+        self.placement_diagnostics(id).map(|(plan, _)| plan)
+    }
+
+    fn placement_diagnostics(
+        &self,
+        id: &str,
+    ) -> Result<crate::api::PlacementDiagnostics, RuntimeError> {
         let model = self
             .models
             .inspect(id)
@@ -2557,6 +2702,12 @@ impl RuntimeService for MarinaRuntime {
             Err(error) => plan.execution_rejection = Some(error.to_string()),
         }
         let facts = facts.unwrap_or_default();
+        let split_footprint = footprint
+            .as_ref()
+            .filter(|footprint| footprint.still_matches(path));
+        let split = self
+            .layer_split_preview(&evaluation, &configured, split_footprint, &facts)
+            .unwrap_or_else(|reason| Some(crate::layer_split::rejected(reason)));
         plan.model = Some(crate::api::ModelPlacementEvidence {
             architecture: facts.architecture,
             quantization: facts.quantization,
@@ -2568,7 +2719,7 @@ impl RuntimeService for MarinaRuntime {
             estimated_cpu_context_token_budget: evaluation
                 .cpu_context_budget(kv_rate, declared_context),
         });
-        Ok(plan)
+        Ok((plan, split))
     }
 
     fn applied_execution(&self, id: &str) -> Option<crate::api::ExecutionConfiguration> {
@@ -2726,6 +2877,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn automatic_partial_offload_recalculates_from_current_vram_and_keeps_explicit_layers() {
         use oid_model_runner::{
             DeviceCapability, ExecutionBackend, PlacementPolicy, PlacementRequest,
@@ -2756,6 +2908,7 @@ mod tests {
             tensor_bytes: 100,
             file_bytes: 104,
             largest_layers: vec![30, 55, 75, 90],
+            ordered_layers: vec![20, 30, 25, 15],
             other_bytes: 10,
             modified: None,
         };

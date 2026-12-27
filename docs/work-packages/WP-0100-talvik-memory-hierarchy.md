@@ -298,6 +298,30 @@ and a native fixture where another device cannot rescue a stale selected
 device. Layer and tensor splitting remain pending exact native allocation
 semantics and multi-GPU qualification.
 
+### Pinned layer-split admission preview
+
+The existing model placement route can estimate a b12060 contiguous layer
+split for validated dense Qwen3 weights on two to sixteen named, dedicated
+devices within the selected backend. The plan follows current device order,
+sets the full repeating-layer plus output slot count, and encodes ordered
+slot counts as a 16-entry native split-weight array. The output slot budgets
+non-layer and artifact overhead and has no KV. Each repeating slot budgets
+its per-layer share of padded full-attention F16 KV with the existing
+reservation floor.
+
+The estimate checks observed device free memory, total capacity less existing
+device reservations, and the unchanged aggregate GPU ceiling. Shared pools
+and unresolved device identities are excluded. Unattributed residents,
+active load reservations, missing artifact evidence, overflow, and insufficient
+capacity yield no split candidate. Two- and three-device deterministic tests
+cover per-device weight/KV, the output slot, ceilings and insufficient pools.
+
+Dispatch is disabled. Before binding these parameters to an actual model
+load, measure the pinned backend's per-device buffer, allocator padding
+and graph scratch with the `no_alloc` model/context probe or equivalent
+trusted measurement. Native pre-load revalidation and post-load accounting
+must include every selected device before enabling split execution.
+
 ### Gemma 4 expert payload accounting
 
 The existing bounded GGUF storage inspection reports declared expert counts,

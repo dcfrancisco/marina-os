@@ -15,6 +15,7 @@ pub mod core;
 pub mod generation;
 mod gguf;
 pub mod hardware;
+mod layer_split;
 pub mod lifecycle;
 pub mod logging;
 pub mod models;

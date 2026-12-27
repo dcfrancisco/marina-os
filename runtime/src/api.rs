@@ -173,6 +173,9 @@ pub struct PlacementRecommendation {
     pub execution_rejection: Option<String>,
 }
 
+/// Existing placement plan paired with an optional read-only split preview.
+pub type PlacementDiagnostics = (PlacementRecommendation, Option<serde_json::Value>);
+
 /// Execution settings evaluated against current hardware and admission policy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecutionConfiguration {
@@ -430,6 +433,16 @@ pub trait RuntimeService: Send + Sync {
         Err(oid_shared::RuntimeError::NotImplemented(
             "placement recommendation",
         ))
+    }
+    /// Return the existing placement plan and any disabled layer-split preview.
+    ///
+    /// # Errors
+    /// Returns an error if the model is unknown or planning is unavailable.
+    fn placement_diagnostics(
+        &self,
+        id: &str,
+    ) -> Result<PlacementDiagnostics, oid_shared::RuntimeError> {
+        self.placement_recommendation(id).map(|plan| (plan, None))
     }
     /// Configuration committed for a resident model, when supported by its adapter.
     fn applied_execution(&self, _id: &str) -> Option<ExecutionConfiguration> {

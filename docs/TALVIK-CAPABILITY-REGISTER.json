@@ -1455,20 +1455,21 @@
         "WP-0100"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Partial. `runtime/src/service.rs` accounts for attributable dedicated-device reservations and selects one fitting, uniquely named device in backend order. The native guard revalidates identity and the admitted dedicated headroom for full and partial routes. Offline `tests::admission_checks_the_device_the_native_planner_will_select` and `tests::full_gpu_guard_uses_the_selected_pool_and_the_same_admission_bound` passed. Cross-device splitting remains open.",
+      "implementation_evidence": "Partial. `runtime/src/service.rs` accounts for attributable dedicated-device reservations and selects one fitting, uniquely named device in backend order. The native guard revalidates identity and the admitted dedicated headroom for full and partial routes. `runtime/src/layer_split.rs` estimates the pinned layer split and per-device weight and KV ceilings for dense Qwen3. Offline two- and three-device `tests::split_preview_counts_output_and_per_device_kv` and `tests::split_preview_does_not_pool_unusable_capacity` passed. Split dispatch and native qualification remain open.",
       "source_references": [
+        "runtime/src/layer_split.rs",
         "runtime/src/service.rs"
       ],
       "acceptance_criteria": "Observe per-device placement and memory, stable output, contention and bounded recovery on a supported multi-GPU host.",
       "acceptance_subcriteria": {},
       "test_references": [
-        "tests::admission_checks_the_device_the_native_planner_will_select",
-        "tests::full_gpu_guard_uses_the_selected_pool_and_the_same_admission_bound"
+        "tests::split_preview_counts_output_and_per_device_kv",
+        "tests::split_preview_does_not_pool_unusable_capacity"
       ],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Partial. `runtime/src/service.rs` accounts for attributable dedicated-device reservations and selects one fitting, uniquely named device in backend order. The native guard revalidates identity and the admitted dedicated headroom for full and partial routes. Offline `tests::admission_checks_the_device_the_native_planner_will_select` and `tests::full_gpu_guard_uses_the_selected_pool_and_the_same_admission_bound` passed. Cross-device splitting remains open.",
+      "outstanding_limitations": "Partial. `runtime/src/service.rs` accounts for attributable dedicated-device reservations and selects one fitting, uniquely named device in backend order. The native guard revalidates identity and the admitted dedicated headroom for full and partial routes. `runtime/src/layer_split.rs` estimates the pinned layer split and per-device weight and KV ceilings for dense Qwen3. Offline two- and three-device `tests::split_preview_counts_output_and_per_device_kv` and `tests::split_preview_does_not_pool_unusable_capacity` passed. Split dispatch and native qualification remain open.",
       "dependencies": [],
       "approved_change": null
     },

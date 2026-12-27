@@ -438,8 +438,14 @@ fn handle(
             let model = path
                 .trim_start_matches("/v1/models/")
                 .trim_end_matches("/placement");
-            match runtime.placement_recommendation(model) {
-                Ok(plan) => respond_json(&mut stream, 200, placement_recommendation_json(plan)),
+            match runtime.placement_diagnostics(model) {
+                Ok((plan, split)) => {
+                    let mut wire = placement_recommendation_json(plan);
+                    if let Some(split) = split {
+                        wire["layer_split_preview"] = split;
+                    }
+                    respond_json(&mut stream, 200, wire)
+                }
                 Err(error) => {
                     respond_error(&mut stream, runtime_error_status(&error), error.to_string())
                 }
