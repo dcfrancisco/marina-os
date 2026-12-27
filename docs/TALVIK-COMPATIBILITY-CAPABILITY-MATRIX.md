@@ -64,14 +64,27 @@ obligations to the matrix.
 | ID | Capability | Current status | Work package | Acceptance evidence |
 | --- | --- | --- | --- | --- |
 | CAP-042 | Tiered VRAM, RAM and NVMe management | Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Managed tier movement remains open. | [WP-0100](work-packages/WP-0100-talvik-memory-hierarchy.md) | Observed allocation and transfer across supported memory tiers with bounded pressure and recovery. Source inventory and admission fixtures are intermediate evidence. |
-| CAP-043 | Dynamic tensor placement | Partial precursor. Deterministic recommendations evaluate CPU, GPU maximum-layer offload and bounded static hybrid offload. Opt-in CPU fallback can respond to GPU memory pressure before load. Runtime tensor movement remains open. | WP-0100 | Observed placement changes with rollback, stable output and truthful metrics |
+| CAP-043 | Dynamic tensor placement | Partial precursor. Automatic placement can apply bounded static hybrid offload for verified groups in supported GGUF headers. Existing CPU fallback policy applies. Runtime tensor movement remains open. | WP-0100 | Observed placement changes with rollback, stable output and truthful metrics |
 | CAP-044 | Expert residency and caching | Expert diagnostics exist; managed residency planned pending native MoE qualification | MoE residency and prefetch | Real MoE fixture with bounded residency, hits, misses and evictions |
 | CAP-045 | Predictive MoE expert loading | Planned | MoE residency and prefetch | Measured prefetch benefit and overhead against demand-only loading under the same budget |
 | CAP-046 | Speculative decoding | Planned | Speculative decoding | Native draft acceptance, bounded cancellation, output checks and decode performance comparison |
 | CAP-047 | Dynamic KV cache management | Persistent context and scoped KV estimates exist; dynamic cache policy planned | WP-0098 | Growth, reuse, cleanup, isolation and memory limits under representative sequences |
 | CAP-048 | Continuous batching | Single-active FIFO and prompt batching exist; continuous request batching planned | WP-0094 | Independent streams, bounded fairness, cancellation and residency under interleaved decode |
-| CAP-049 | Adaptive resource admission | Partial implementation. Logical reservations, configured budgets, conservative pool bounds and opt-in pre-load CPU fallback feed existing bounded recovery. Native pressure and target runs remain open. | WP-0093/WP-0100 | Reproducible pressure decisions, hard-limit enforcement and conservative handling of unknowns |
+| CAP-049 | Adaptive resource admission | Partial implementation. Logical reservations, configured budgets, conservative pool bounds, automatic partial offload and policy-authorized CPU fallback feed existing bounded recovery. Native pressure and target runs remain open. | WP-0093/WP-0100 | Reproducible pressure decisions, hard-limit enforcement and conservative handling of unknowns |
 | CAP-050 | Distributed workload coordination | Planned; ADR-0073 remains proposed | Distributed coordination | Authorized delegation, loss-of-node recovery, request cancellation and correlated evidence |
+
+### Advanced memory hierarchy acceptance
+
+| Requirement | Current status | Independent acceptance evidence |
+| --- | --- | --- |
+| CAP-042 · Managed VRAM/RAM movement | Open; load-time static placement exists. | Observe transfer and residency changes, bounded pressure, cancellation and recovery. |
+| CAP-044 · Expert residency | Open; header metadata exists for supported layouts. | Demonstrate real MoE expert placement and demand loading under a bounded budget. |
+| CAP-044 · Hot and cold expert classification | Open. | Show measured activity, reproducible classification and correct handling of a workload shift. |
+| CAP-044 · Expert cache management | Open. | Observe hits, misses, eviction and reclaim with stable model output. |
+| CAP-045 · Predictive expert prefetch | Open. | Measure benefit, wasted reads and resource cost against a demand-only baseline. |
+| CAP-042 · Managed NVMe model and expert streaming | Open. | Observe explicit storage-to-memory transfer for model weights and experts, bounded I/O, pressure and recovery. |
+| CAP-042 · Asynchronous transfers | Open. | Observe overlap, buffer ownership and cancellation or failure cleanup. |
+| CAP-042 · Storage bandwidth-aware scheduling | Open. | Show reproducible scheduling under measured bandwidth contention with bounded recovery. |
 
 ## Embedding obligations
 

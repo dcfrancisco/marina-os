@@ -750,10 +750,23 @@ fn execution_configuration_json(plan: &oid_runtime::api::ExecutionConfiguration)
             "vram_budget_bytes": plan.vram_budget_bytes
         },
         "decisions": plan.decisions.iter().map(|candidate| json!({
+            "mode": candidate.mode,
             "backend": candidate.backend.map(oid_runtime::ExecutionBackend::as_str),
+            "gpu_layers": candidate.gpu_layers,
             "admissible": candidate.admissible,
             "reason": candidate.reason
         })).collect::<Vec<_>>(),
+        "automatic_offload": plan.automatic_offload.map(|estimate| json!({
+            "estimated": {
+                "tensor_payload_bytes": estimate.tensor_payload_bytes,
+                "gpu_weight_bound_bytes": estimate.gpu_weight_bound_bytes,
+                "host_weight_bound_bytes": estimate.host_weight_bound_bytes
+            },
+            "reserved": {
+                "context_bytes": estimate.context_reservation_bytes,
+                "required_free_vram_bytes": estimate.required_free_vram_bytes
+            }
+        })),
         "fallback_reason": plan.fallback_reason
     })
 }

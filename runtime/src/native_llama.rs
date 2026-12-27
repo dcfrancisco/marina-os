@@ -61,6 +61,7 @@ impl LlamaCppAdapter {
         placement: &oid_model_runner::PlacementRequest,
         execution: oid_model_runner::execution_config::ExecutionSettings,
         device: Option<&str>,
+        minimum_free_vram: Option<u64>,
     ) -> Result<LoadedModel, RuntimeError> {
         let model_id = ModelId::new(model.id.clone())
             .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
@@ -74,7 +75,7 @@ impl LlamaCppAdapter {
             .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
         let loaded = self
             .runner
-            .load_configured(
+            .load_with_memory_guard(
                 LoadModelRequest {
                     model_id,
                     path,
@@ -83,6 +84,7 @@ impl LlamaCppAdapter {
                 },
                 execution,
                 device,
+                minimum_free_vram,
             )
             .map_err(|error| RuntimeError::NativeBackend(error.to_string()))?;
         Ok(LoadedModel {
@@ -158,6 +160,7 @@ impl Backend for LlamaCppAdapter {
             placement,
             oid_model_runner::execution_config::current_execution_settings(),
             None,
+            None,
         )
     }
 
@@ -166,7 +169,14 @@ impl Backend for LlamaCppAdapter {
         model: &ModelMetadata,
         plan: &crate::api::ExecutionConfiguration,
     ) -> Result<LoadedModel, RuntimeError> {
-        self.load_configured(model, &plan.selected, plan.settings, plan.device.as_deref())
+        self.load_configured(
+            model,
+            &plan.selected,
+            plan.settings,
+            plan.device.as_deref(),
+            plan.automatic_offload
+                .map(|estimate| estimate.required_free_vram_bytes),
+        )
     }
 
     fn unload_model(&self, model_id: &str) -> Result<(), RuntimeError> {

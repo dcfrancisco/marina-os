@@ -120,3 +120,47 @@ NVMe, or predictive expert loading.
 | Offline verification | 17 focused runtime and daemon checks passed with the installed native library and a temporary Cargo target. They cover deterministic options, insufficient capacity, opt-in policy, shared memory, queueing, LRU, pinning, reset and additive wire responses. Strict scoped Clippy, workspace formatting, and diff checks passed. |
 | Native model and packaged qualification | Open. No model ran. Observed layer, weight and KV allocation and packaged route and client behavior require a candidate with the exact native dependency. |
 | Target-hardware qualification | Open. Require measurements and recovery evidence on the intended systems, including the independent GPU container obligation and full CAP-042 tier-transfer criterion. |
+
+## Automatic partial offload
+
+When the operator leaves the GPU layer count unset, Talvik can reduce it
+after whole-model admission fails on an eligible dedicated GPU. The planner
+uses complete, validated `blk.N` groups in single-file Llama and Qwen2 GGUF
+headers without a paired projector and with a supported KV estimate.
+Unknown tensor types, incomplete groups,
+split artifacts and unsupported architectures keep the whole-model admission
+and fallback path. The cached host source shows layer and output-slot
+assignment through the existing `n_gpu_layers` option. Exact `b12060` source
+confirmation remains open.
+
+Admission uses the largest repeating groups for the proposed layer count
+plus an extra group, all non-layer tensors, and known weight estimate
+overhead. It budgets the full estimated context without assuming a KV split.
+Configured overhead, load peak and VRAM margins apply. Host preflight still
+reserves the full model. Subsequent admissions keep a conservative full-weight
+charge for resident GPU models. Shared devices use the host pool. These
+bounds are estimates and require native allocation qualification.
+
+Talvik refreshes hardware after bounded artifact inspection, checks artifact
+size and modification time, and rechecks dedicated headroom before FFI for
+automatic partial loads. Each fresh load recalculates placement. A context
+beyond the admitted automatic GPU envelope returns an explicit error without
+evicting unrelated models. Existing device order, authorized CPU fallback,
+residency, pinning and bounded recovery apply. Registered backend routes are
+assessed through the single-device load path. Multi-GPU tensor splitting
+remains open despite support for split controls in the inspected host header.
+
+The cumulative matrix assigns individual evidence to VRAM/RAM movement,
+expert residency, classification, caching and prefetch, managed NVMe model
+and expert streaming, asynchronous transfers and bandwidth-aware scheduling.
+The original full CAP-042 criterion still requires observed allocation and
+transfer across supported tiers with bounded pressure and recovery. Native
+load and target qualification, GPU containers, native embeddings and
+packaged SDKs, exact native revision and MarinaOS M0 remain open.
+
+Nineteen focused locked offline checks passed on the Phenom. They cover
+validated and incomplete tensor groups, stale artifact and device evidence,
+VRAM and host limits, explicit overrides, legacy CPU and shared-device
+fallback, residency, eviction, context reservations and response compatibility.
+Strict scoped Clippy, formatting and diff checks passed. Native inference,
+model transfer and target-hardware performance were not exercised.

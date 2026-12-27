@@ -13,6 +13,7 @@ pub(crate) struct DiscoveryFacts {
     pub(crate) block_count: Option<u64>,
     embedding_length: Option<u64>,
     expert_metadata_present: bool,
+    split: bool,
     alignment: Option<u64>,
     attention: HashMap<String, u64>,
 }
@@ -210,6 +211,7 @@ fn read_metadata<R: Read>(mut reader: R) -> io::Result<(DiscoveryFacts, u64)> {
                     .and_then(|v| v.parse::<u64>().ok())
                     .filter(|v| v.is_power_of_two()),
             },
+            split: keys.iter().any(|key| key.starts_with("split.")),
             architecture: architecture.clone(),
             context,
             block_count: expert_value("block_count").and_then(|v| v.parse().ok()),
@@ -373,6 +375,16 @@ fn tensor_block(kind: u32) -> Option<(u64, u64)> {
 
 pub(crate) fn inspect_storage(path: &Path) -> io::Result<crate::models::GgufStorageInfo> {
     let (facts, tensors, header_end, file_len) = read_tensor_headers(path)?;
+    validate_storage(&facts, &tensors, header_end, file_len, |_, _| {})
+}
+
+fn validate_storage(
+    facts: &DiscoveryFacts,
+    tensors: &[crate::models::GgufTensorInfo],
+    header_end: u64,
+    file_len: u64,
+    mut record: impl FnMut(&str, Option<u64>),
+) -> io::Result<crate::models::GgufStorageInfo> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -387,7 +399,7 @@ pub(crate) fn inspect_storage(path: &Path) -> io::Result<crate::models::GgufStor
     let mut total_elements = 0_u64;
     let mut total_bytes = Some(0_u64);
     let mut extents = Vec::with_capacity(tensors.len());
-    for tensor in &tensors {
+    for tensor in tensors {
         let elements = tensor
             .shape
             .iter()
@@ -419,6 +431,7 @@ pub(crate) fn inspect_storage(path: &Path) -> io::Result<crate::models::GgufStor
             (Some(a), Some(b)) => Some(a.checked_add(b).ok_or_else(invalid)?),
             _ => None,
         };
+        record(&tensor.name, size);
         extents.push((start, end));
     }
     extents.sort_unstable_by_key(|extent| extent.0);
@@ -434,6 +447,97 @@ pub(crate) fn inspect_storage(path: &Path) -> io::Result<crate::models::GgufStor
         data_offset: data_start,
         file_bytes: file_len,
     })
+}
+
+#[derive(Debug)]
+pub(crate) struct LayerFootprint {
+    pub(crate) tensor_bytes: u64,
+    pub(crate) file_bytes: u64,
+    // Prefix sums of the largest repeating groups. Does not assume homogeneous layers.
+    pub(crate) largest_layers: Vec<u64>,
+    pub(crate) other_bytes: u64,
+    pub(crate) modified: Option<std::time::SystemTime>,
+}
+
+impl LayerFootprint {
+    pub(crate) fn still_matches(&self, path: &Path) -> bool {
+        std::fs::metadata(path).is_ok_and(|metadata| {
+            metadata.is_file()
+                && metadata.len() == self.file_bytes
+                && self.modified.is_some()
+                && metadata.modified().ok() == self.modified
+        })
+    }
+}
+
+pub(crate) fn inspect_layer_footprint(path: &Path) -> io::Result<Option<LayerFootprint>> {
+    let initial = std::fs::metadata(path)?;
+    if !initial.is_file() {
+        return Ok(None);
+    }
+    let (facts, tensors, header_end, file_len) = read_tensor_headers(path)?;
+    let Some(count) = facts
+        .block_count
+        .and_then(|count| usize::try_from(count).ok())
+        .filter(|count| (3..=4096).contains(count))
+    else {
+        return Ok(None);
+    };
+    if facts.split
+        || !matches!(facts.architecture.as_deref(), Some("llama" | "qwen2"))
+        || (facts.expert_metadata_present
+            && facts
+                .experts
+                .as_ref()
+                .is_none_or(|info| info.kind != "dense"))
+    {
+        return Ok(None);
+    }
+    let mut groups = vec![0_u64; count];
+    let mut other_bytes = 0_u64;
+    let mut complete = true;
+    let storage = validate_storage(&facts, &tensors, header_end, file_len, |name, size| {
+        let Some(size) = size else {
+            complete = false;
+            return;
+        };
+        if let Some(suffix) = name.strip_prefix("blk.") {
+            let group = suffix.split_once('.').and_then(|(index, name)| {
+                (!name.is_empty()).then_some(())?;
+                groups.get_mut(index.parse::<usize>().ok()?)
+            });
+            let Some(group) = group else {
+                complete = false;
+                return;
+            };
+            *group = group.saturating_add(size);
+        } else {
+            other_bytes = other_bytes.saturating_add(size);
+        }
+    })?;
+    let Some(tensor_bytes) = storage
+        .tensor_bytes
+        .filter(|_| complete && !groups.contains(&0))
+    else {
+        return Ok(None);
+    };
+    groups.sort_unstable_by(|left, right| right.cmp(left));
+    let mut sum = 0;
+    for group in &mut groups {
+        sum += *group; // Checked aggregate extents above bound every partial sum.
+        *group = sum;
+    }
+    let footprint = LayerFootprint {
+        tensor_bytes,
+        file_bytes: storage.file_bytes,
+        largest_layers: groups,
+        other_bytes,
+        modified: initial.modified().ok(),
+    };
+    Ok(
+        (initial.len() == footprint.file_bytes && footprint.still_matches(path))
+            .then_some(footprint),
+    )
 }
 
 /// Gemma 4 FFN structure checked against llama.cpp e4b6c8ca6a6e8da70248da30709e897e7cc8615e.
@@ -777,6 +881,73 @@ mod tests {
             None
         );
         assert!(check(&[("huge", &[u64::MAX][..], 0, 0)], 32).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn layer_footprint_requires_complete_validated_single_file_groups() {
+        let path = std::env::temp_dir().join(format!(
+            "talvik-layer-footprint-{}.gguf",
+            std::process::id()
+        ));
+        let fixture = |names: [&str; 4], split: bool, last_type: u32| {
+            let mut bytes = b"GGUF".to_vec();
+            bytes.extend_from_slice(&3_u32.to_le_bytes());
+            bytes.extend_from_slice(&4_u64.to_le_bytes());
+            bytes.extend_from_slice(&(2_u64 + u64::from(split)).to_le_bytes());
+            text(&mut bytes, "general.architecture");
+            bytes.extend_from_slice(&8_u32.to_le_bytes());
+            text(&mut bytes, "llama");
+            text(&mut bytes, "llama.block_count");
+            bytes.extend_from_slice(&4_u32.to_le_bytes());
+            bytes.extend_from_slice(&3_u32.to_le_bytes());
+            if split {
+                text(&mut bytes, "split.count");
+                bytes.extend_from_slice(&4_u32.to_le_bytes());
+                bytes.extend_from_slice(&2_u32.to_le_bytes());
+            }
+            for (index, (name, dims)) in names.into_iter().zip([8_u64, 2, 4, 1]).enumerate() {
+                text(&mut bytes, name);
+                bytes.extend_from_slice(&1_u32.to_le_bytes());
+                bytes.extend_from_slice(&dims.to_le_bytes());
+                bytes.extend_from_slice(&(if index == 3 { last_type } else { 0 }).to_le_bytes());
+                bytes.extend_from_slice(&(32 * u64::try_from(index).unwrap()).to_le_bytes());
+            }
+            let aligned = (bytes.len() + 31) & !31;
+            bytes.resize(aligned + 100, 0);
+            bytes
+        };
+        let complete = [
+            "blk.0.weight",
+            "blk.1.weight",
+            "blk.2.weight",
+            "output.weight",
+        ];
+        std::fs::write(&path, fixture(complete, false, 0)).unwrap();
+        let footprint = super::inspect_layer_footprint(&path).unwrap().unwrap();
+        assert_eq!(footprint.tensor_bytes, 60);
+        assert_eq!(footprint.largest_layers, vec![32, 48, 56]);
+        assert_eq!(footprint.other_bytes, 4);
+        assert!(footprint.still_matches(&path));
+        std::fs::write(&path, b"replacement").unwrap();
+        assert!(!footprint.still_matches(&path));
+        for incomplete in [
+            fixture(complete, true, 0),
+            fixture(complete, false, 999),
+            fixture(
+                [
+                    "blk.0.weight",
+                    "blk.0.other",
+                    "blk.2.weight",
+                    "output.weight",
+                ],
+                false,
+                0,
+            ),
+        ] {
+            std::fs::write(&path, incomplete).unwrap();
+            assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        }
         std::fs::remove_file(path).unwrap();
     }
 

@@ -143,6 +143,23 @@ pub struct ExecutionConfiguration {
     pub decisions: Vec<PlacementCandidate>,
     /// Reason a policy-authorized CPU fallback was selected.
     pub fallback_reason: Option<String>,
+    /// Estimated and reserved bytes for a validated automatic partial offload.
+    pub automatic_offload: Option<AutomaticOffload>,
+}
+
+/// Conservative admission evidence for a static partial GPU load.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AutomaticOffload {
+    /// Validated bytes in the artifact's tensor payload.
+    pub tensor_payload_bytes: u64,
+    /// Largest-group weight envelope, including non-layer tensors and artifact overhead.
+    pub gpu_weight_bound_bytes: u64,
+    /// Host weight envelope retained even when layers are offloaded.
+    pub host_weight_bound_bytes: u64,
+    /// Full context estimate, with no assumed per-layer GPU/host division.
+    pub context_reservation_bytes: u64,
+    /// Required device headroom including context, runtime overhead and reserves.
+    pub required_free_vram_bytes: u64,
 }
 
 /// Deterministic service data used by clients such as the Phase 2 console.

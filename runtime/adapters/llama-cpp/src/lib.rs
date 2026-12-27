@@ -229,6 +229,22 @@ impl LlamaCppModelRunner {
         execution: oid_model_runner::execution_config::ExecutionSettings,
         expected_device: Option<&str>,
     ) -> Result<LoadedModel, ModelRunnerError> {
+        self.load_with_memory_guard(request, execution, expected_device, None)
+    }
+
+    /// Load using admitted placement and a dedicated-device headroom reservation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if placement or headroom changed or native loading fails.
+    #[allow(clippy::too_many_lines)]
+    pub fn load_with_memory_guard(
+        &self,
+        request: LoadModelRequest,
+        execution: oid_model_runner::execution_config::ExecutionSettings,
+        expected_device: Option<&str>,
+        minimum_free_vram: Option<u64>,
+    ) -> Result<LoadedModel, ModelRunnerError> {
         if !native::is_available() {
             return Err(Self::unavailable());
         }
@@ -298,7 +314,7 @@ impl LlamaCppModelRunner {
                 .unwrap_or(u32::try_from(i32::MAX).unwrap_or(u32::MAX))
         };
         let selected_native = Self::native_backend(selected).unwrap_or(native::NativeBackend::Cpu);
-        let first_load = native::load_model_configured(
+        let first_load = native::load_model_guarded(
             request.path.as_str(),
             projector_path,
             native::NativeLoadOptions {
@@ -307,6 +323,7 @@ impl LlamaCppModelRunner {
             },
             execution,
             expected_device.filter(|_| selected != ExecutionBackend::Cpu),
+            minimum_free_vram.filter(|_| selected != ExecutionBackend::Cpu),
         );
         let mut fallback_reason = (selected == ExecutionBackend::Cpu
             && (request.placement.policy == PlacementPolicy::GpuPreferred

@@ -2236,6 +2236,37 @@ impl NativeModel {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
+    #[cfg(native_llama_cpp)]
+    #[test]
+    fn guarded_load_rejects_stale_or_unknown_dedicated_headroom() {
+        let mut devices = [(
+            0,
+            super::NativeDevice {
+                backend: super::NativeBackend::Cuda,
+                name: "CUDA0".to_owned(),
+                free_memory_bytes: Some(100),
+                total_memory_bytes: Some(512),
+                shared_memory: Some(false),
+            },
+        )];
+        let select = |devices: &[_]| {
+            super::select_load_device(
+                devices,
+                super::NativeBackend::Cuda,
+                Some("CUDA0"),
+                Some(100),
+            )
+        };
+        assert_eq!(select(&devices), Ok(0));
+        for free in [Some(99), None] {
+            devices[0].1.free_memory_bytes = free;
+            assert!(select(&devices).is_err());
+        }
+        devices[0].1.free_memory_bytes = Some(100);
+        devices[0].1.shared_memory = Some(true);
+        assert!(select(&devices).is_err());
+    }
+
     #[test]
     fn stale_or_ambiguous_device_evidence_cannot_be_replayed() {
         assert!(super::admitted_device_matches(
@@ -3588,6 +3619,7 @@ fn select_load_device(
     devices: &[(usize, NativeDevice)],
     backend: NativeBackend,
     expected: Option<&str>,
+    minimum_free_vram: Option<u64>,
 ) -> Result<usize, String> {
     let matching = || {
         devices
@@ -3599,7 +3631,7 @@ fn select_load_device(
     }) {
         return Err("admitted GPU changed or is ambiguous; refresh the execution plan".to_owned());
     }
-    devices
+    let index = devices
         .iter()
         .position(|(_, device)| device.backend == backend)
         .ok_or_else(|| {
@@ -3607,7 +3639,21 @@ fn select_load_device(
                 "requested {} backend is not compiled, initialized, and usable",
                 backend.as_str()
             )
-        })
+        })?;
+    if let Some(required) = minimum_free_vram {
+        let device = &devices[index].1;
+        if device.shared_memory != Some(false)
+            || device
+                .free_memory_bytes
+                .is_none_or(|available| available < required)
+        {
+            return Err(format!(
+                "dedicated GPU headroom changed before loading {}; need {required} free bytes, refresh the execution plan",
+                device.name
+            ));
+        }
+    }
+    Ok(index)
 }
 
 /// Load a GGUF file using `llama_model_load_from_file`.
@@ -3642,11 +3688,40 @@ pub fn load_model_configured(
     execution: oid_model_runner::execution_config::ExecutionSettings,
     expected_device: Option<&str>,
 ) -> Result<NativeModel, String> {
+    load_model_guarded(
+        path,
+        projector_path,
+        options,
+        execution,
+        expected_device,
+        None,
+    )
+}
+
+/// Load with a fresh device headroom check before requesting native allocation.
+///
+/// # Errors
+///
+/// Returns an error when the device changed, its required headroom is unknown
+/// or insufficient, or native loading fails.
+pub fn load_model_guarded(
+    path: &str,
+    projector_path: Option<&str>,
+    options: NativeLoadOptions,
+    execution: oid_model_runner::execution_config::ExecutionSettings,
+    expected_device: Option<&str>,
+    minimum_free_vram: Option<u64>,
+) -> Result<NativeModel, String> {
     #[cfg(native_llama_cpp)]
     unsafe {
         let path = CString::new(path).map_err(|_| "model path contains NUL".to_owned())?;
         let available = indexed_devices();
-        let selected = select_load_device(&available, options.backend, expected_device)?;
+        let selected = select_load_device(
+            &available,
+            options.backend,
+            expected_device,
+            minimum_free_vram,
+        )?;
         let mut native_devices = [
             ffi::ggml_backend_dev_get(available[selected].0),
             std::ptr::null_mut::<c_void>(),
@@ -3725,7 +3800,14 @@ pub fn load_model_configured(
     }
     #[cfg(not(native_llama_cpp))]
     {
-        let _ = (path, projector_path, options, execution, expected_device);
+        let _ = (
+            path,
+            projector_path,
+            options,
+            execution,
+            expected_device,
+            minimum_free_vram,
+        );
         Err("native llama.cpp is unavailable".to_owned())
     }
 }

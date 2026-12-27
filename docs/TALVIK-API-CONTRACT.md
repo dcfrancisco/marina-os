@@ -124,6 +124,15 @@ batch to context capacity and keep the default 512-token upper bound.
 uses one token. The batch setting leaves the requested context and output
 parameters intact. Measured offloaded layers and VRAM remain nullable.
 
+For eligible artifacts, automatic execution can request a smaller static
+layer count after whole-model GPU admission fails. An explicit GPU layer
+setting takes precedence. `automatic_offload` reports tensor payload and
+conservative host and GPU weight estimates, then the context and free-VRAM
+reservations used to choose the layer count. Applied settings and nullable
+observations keep their existing sections. A request beyond the admitted
+automatic GPU context envelope returns a resource error and preserves its
+requested context.
+
 ## Generation and streaming
 
 Specify an installed `model` ID. Chat Completions accepts `messages`, `stream`,

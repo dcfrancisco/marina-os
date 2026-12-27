@@ -362,22 +362,35 @@ impl MarinaRuntime {
     }
 
     fn admit_generation(&self, request: &GenerationRequest) -> Result<u64, RuntimeError> {
-        if !self
+        let backend = self
             .loaded
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?
-            .contains_key(&request.model_id)
-        {
-            return Err(RuntimeError::ResourceAdmission {
+            .get(&request.model_id)
+            .ok_or_else(|| RuntimeError::ResourceAdmission {
                 retryable: true,
                 message: "generation model is no longer resident".to_owned(),
-            });
-        }
+            })?
+            .placement
+            .as_ref()
+            .map(|placement| placement.selected_backend);
         let kv_rate = self
             .models
             .inspect(&request.model_id)
             .and_then(|model| artifact_kv_rate(&model));
         let context = context_reservation(request.options.context_size, kv_rate)?;
+        if backend.is_some_and(|backend| backend != oid_model_runner::ExecutionBackend::Cpu) {
+            let reserved = self
+                .execution
+                .lock()
+                .map_err(|_| {
+                    RuntimeError::ModelLifecycle("execution accounting unavailable".to_owned())
+                })?
+                .get(&request.model_id)
+                .and_then(|plan| plan.automatic_offload)
+                .map(|estimate| estimate.context_reservation_bytes);
+            validate_automatic_context(context, reserved)?;
+        }
         let hardware = self.hardware.snapshot();
         let accounting = self.accounting(&hardware).ok_or_else(|| {
             RuntimeError::ModelLifecycle("resource accounting unavailable".to_owned())
@@ -465,9 +478,19 @@ impl MarinaRuntime {
                 .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?;
             let resident = loaded.contains_key(&request.model_id);
             drop(loaded);
-            if resident && self.admit_generation(request).is_ok() {
-                self.touch_model(&request.model_id);
-                return Ok(());
+            if resident {
+                match self.admit_generation(request) {
+                    Ok(_) => {
+                        self.touch_model(&request.model_id);
+                        return Ok(());
+                    }
+                    Err(
+                        error @ RuntimeError::ResourceAdmission {
+                            retryable: false, ..
+                        },
+                    ) => return Err(error),
+                    Err(_) => {}
+                }
             }
             if attempts >= self.resource_policy.recovery_budget
                 || !self.resource_policy.automatic_eviction
@@ -768,6 +791,34 @@ struct PlacementEvaluation<'a> {
 }
 
 impl PlacementEvaluation<'_> {
+    fn executable(
+        &self,
+        configured: &oid_model_runner::PlacementRequest,
+        footprint: Option<&crate::gguf::LayerFootprint>,
+        require_native_cpu: bool,
+    ) -> Result<crate::api::ExecutionConfiguration, RuntimeError> {
+        self.host_load_check()?;
+        let partial = footprint.map(|footprint| PartialOffload {
+            footprint,
+            host_weights: self.model_bytes,
+            context_bytes: self.context_bytes,
+            resident_gpu_context_bytes: self.accounting.dedicated_vram_context_bound_bytes,
+        });
+        let whole = partial.as_ref().map_or_else(
+            || self.gpu_weight_envelope(),
+            |partial| partial.with_context(self.model_bytes, self.policy),
+        );
+        admit_load_placement(
+            configured,
+            self.hardware,
+            self.accounting.dedicated_vram_weight_bound_bytes,
+            whole,
+            self.policy,
+            require_native_cpu,
+            partial.as_ref(),
+        )
+    }
+
     fn resident_host_bound(&self) -> u64 {
         self.accounting
             .resident_weight_bytes
@@ -984,6 +1035,101 @@ impl PlacementEvaluation<'_> {
     }
 }
 
+fn validate_automatic_context(
+    requested_bytes: u64,
+    reserved_bytes: Option<u64>,
+) -> Result<(), RuntimeError> {
+    if let Some(reserved) = reserved_bytes.filter(|reserved| requested_bytes > *reserved) {
+        return Err(RuntimeError::ResourceAdmission {
+            retryable: false,
+            message: format!("requested context needs {requested_bytes} bytes but automatic GPU placement reserved {reserved}; reload with a suitable explicit placement to keep the requested context"),
+        });
+    }
+    Ok(())
+}
+
+struct PartialOffload<'a> {
+    footprint: &'a crate::gguf::LayerFootprint,
+    host_weights: u64,
+    context_bytes: u64,
+    resident_gpu_context_bytes: u64,
+}
+
+impl PartialOffload<'_> {
+    fn with_context(&self, weights: u64, policy: &ResourcePolicy) -> u64 {
+        weights
+            .saturating_add(self.context_bytes)
+            .saturating_add(self.resident_gpu_context_bytes)
+            .saturating_add(policy.runtime_overhead_bytes)
+    }
+
+    fn estimate(
+        &self,
+        device: &oid_model_runner::DeviceCapability,
+        resident_gpu_bytes: u64,
+        policy: &ResourcePolicy,
+    ) -> Option<(u32, crate::api::AutomaticOffload)> {
+        if device.shared_memory != Some(false) {
+            return None;
+        }
+        let available = device.free_memory_bytes?;
+        let budget = policy
+            .gpu_memory_budget_bytes
+            .map_or(u64::MAX, |budget| budget.saturating_sub(resident_gpu_bytes));
+        let headroom = available.min(budget);
+        let other = self.footprint.other_bytes.saturating_add(
+            self.host_weights
+                .saturating_sub(self.footprint.tensor_bytes),
+        );
+        let required = |layer_bytes: u64| {
+            let gpu_weights = other.saturating_add(layer_bytes);
+            let request = self.with_context(gpu_weights, policy);
+            peak_model_footprint(request, policy.load_peak_percent)
+                .saturating_add(policy.vram_reserve_bytes)
+        };
+        // Count the largest possible selected groups and one additional group
+        // for output-slot/layer accounting differences. Never estimate a saving
+        // from a proportional split or extrapolate unknown data.
+        let candidates = self.footprint.largest_layers.get(1..)?;
+        let layers = candidates.partition_point(|bytes| required(*bytes) <= headroom);
+        let layer_bytes = *candidates.get(layers.checked_sub(1)?)?;
+        Some((
+            u32::try_from(layers).ok()?,
+            crate::api::AutomaticOffload {
+                tensor_payload_bytes: self.footprint.tensor_bytes,
+                gpu_weight_bound_bytes: other.saturating_add(layer_bytes),
+                host_weight_bound_bytes: self.host_weights,
+                context_reservation_bytes: self.context_bytes,
+                required_free_vram_bytes: required(layer_bytes),
+            },
+        ))
+    }
+}
+
+fn automatic_layer_footprint(
+    model: &ModelMetadata,
+    request: &oid_model_runner::PlacementRequest,
+    hardware: &HardwareSnapshot,
+) -> Option<crate::gguf::LayerFootprint> {
+    use oid_model_runner::{ExecutionBackend, PlacementPolicy};
+    if request.gpu_layers.is_some()
+        || request.policy == PlacementPolicy::CpuOnly
+        || request.backend == ExecutionBackend::Cpu
+        || model.vision_projector_location.is_some()
+        || !hardware.accelerator_devices.iter().any(|device| {
+            device.available
+                && device.compiled
+                && device.shared_memory == Some(false)
+                && (request.backend == ExecutionBackend::Auto || request.backend == device.backend)
+        })
+    {
+        return None;
+    }
+    crate::gguf::inspect_layer_footprint(std::path::Path::new(&model.location))
+        .ok()
+        .flatten()
+}
+
 fn admit_load_placement(
     configured: &oid_model_runner::PlacementRequest,
     hardware: &HardwareSnapshot,
@@ -991,8 +1137,8 @@ fn admit_load_placement(
     model_bytes: u64,
     policy: &ResourcePolicy,
     require_native_cpu: bool,
+    partial: Option<&PartialOffload<'_>>,
 ) -> Result<crate::api::ExecutionConfiguration, RuntimeError> {
-    use crate::api::PlacementCandidate;
     use oid_model_runner::{ExecutionBackend, PlacementPolicy};
     if configured.policy == PlacementPolicy::GpuRequired
         && (configured.gpu_layers == Some(0) || configured.backend == ExecutionBackend::Cpu)
@@ -1004,6 +1150,7 @@ fn admit_load_placement(
     let mut devices = hardware.accelerator_devices.clone();
     let mut decisions = Vec::new();
     let mut rejected_gpu = None;
+    let mut automatic_offload = None;
     let (selected, device, fallback_reason) = loop {
         let backend =
             oid_llama_cpp_adapter::LlamaCppModelRunner::planned_backend(configured, &devices);
@@ -1014,15 +1161,11 @@ fn admit_load_placement(
                 }
                 break (cpu_fallback_placement(), None, Some(error.to_string()));
             }
-            let fallback = (configured.gpu_layers != Some(0)
-                && configured.policy != PlacementPolicy::CpuOnly
-                && (configured.policy == PlacementPolicy::GpuPreferred
-                    || !matches!(
-                        configured.backend,
-                        ExecutionBackend::Auto | ExecutionBackend::Cpu
-                    )))
-            .then(|| "no requested accelerator is usable under the configured policy".to_owned());
-            break (cpu_fallback_placement(), None, fallback);
+            break (
+                cpu_fallback_placement(),
+                None,
+                no_usable_accelerator_reason(configured),
+            );
         }
         let backend = backend.map_err(|error| {
             rejected_gpu
@@ -1043,17 +1186,20 @@ fn admit_load_placement(
             ..configured.clone()
         };
         let result = check_gpu_route(&devices, &request, resident_gpu_bytes, model_bytes, policy);
-        let reason = match &result {
-            Ok(_) => "registered backend and resource bounds accepted this device".to_owned(),
-            Err(error) => error.to_string(),
-        };
-        decisions.push(PlacementCandidate {
-            mode: "gpu",
-            backend: Some(backend),
-            gpu_layers: request.gpu_layers,
-            admissible: Some(result.is_ok()),
-            reason,
-        });
+        decisions.push(full_gpu_decision(&request, &result));
+        if result.is_err() && configured.gpu_layers.is_none() {
+            if let Some((device, candidate, estimate)) =
+                partial_gpu_route(partial, &devices, backend, resident_gpu_bytes, policy)
+            {
+                let request = oid_model_runner::PlacementRequest {
+                    gpu_layers: candidate.gpu_layers,
+                    ..request
+                };
+                decisions.push(candidate);
+                automatic_offload = Some(estimate);
+                break (request, Some(device), None);
+            }
+        }
         match result {
             Ok(device) => break (request, Some(device.name.clone()), None),
             Err(error) if configured.backend == ExecutionBackend::Auto => {
@@ -1086,7 +1232,59 @@ fn admit_load_placement(
         vram_budget_bytes: policy.gpu_memory_budget_bytes,
         decisions,
         fallback_reason,
+        automatic_offload,
     })
+}
+
+fn full_gpu_decision(
+    request: &oid_model_runner::PlacementRequest,
+    result: &Result<&oid_model_runner::DeviceCapability, RuntimeError>,
+) -> crate::api::PlacementCandidate {
+    crate::api::PlacementCandidate {
+        mode: "gpu",
+        backend: Some(request.backend),
+        gpu_layers: request.gpu_layers,
+        admissible: Some(result.is_ok()),
+        reason: match result {
+            Ok(_) => "registered backend and resource bounds accepted this device".to_owned(),
+            Err(error) => error.to_string(),
+        },
+    }
+}
+
+fn no_usable_accelerator_reason(configured: &oid_model_runner::PlacementRequest) -> Option<String> {
+    use oid_model_runner::{ExecutionBackend, PlacementPolicy};
+    (configured.gpu_layers != Some(0)
+        && configured.policy != PlacementPolicy::CpuOnly
+        && (configured.policy == PlacementPolicy::GpuPreferred
+            || !matches!(
+                configured.backend,
+                ExecutionBackend::Auto | ExecutionBackend::Cpu
+            )))
+    .then(|| "no requested accelerator is usable under the configured policy".to_owned())
+}
+
+fn partial_gpu_route(
+    partial: Option<&PartialOffload<'_>>,
+    devices: &[oid_model_runner::DeviceCapability],
+    backend: oid_model_runner::ExecutionBackend,
+    resident_gpu_bytes: u64,
+    policy: &ResourcePolicy,
+) -> Option<(
+    String,
+    crate::api::PlacementCandidate,
+    crate::api::AutomaticOffload,
+)> {
+    let device = first_gpu_route(devices, backend).ok()?;
+    let (layers, estimate) = partial?.estimate(device, resident_gpu_bytes, policy)?;
+    let candidate = crate::api::PlacementCandidate {
+        mode: "gpu_auto_partial",
+        backend: Some(backend),
+        gpu_layers: Some(layers),
+        admissible: Some(true),
+        reason: "validated tensor-group envelope fits dedicated memory".to_owned(),
+    };
+    Some((device.name.clone(), candidate, estimate))
 }
 
 fn validate_cpu_route(
@@ -1156,9 +1354,24 @@ fn check_gpu_route<'a>(
     model_bytes: u64,
     policy: &ResourcePolicy,
 ) -> Result<&'a oid_model_runner::DeviceCapability, RuntimeError> {
-    let mut matching = devices.iter().filter(|device| {
-        device.backend == placement.backend && device.compiled && device.available
-    });
+    let device = first_gpu_route(devices, placement.backend)?;
+    admit_device_memory(
+        device,
+        placement.policy,
+        resident_gpu_bytes,
+        model_bytes,
+        policy,
+    )?;
+    Ok(device)
+}
+
+fn first_gpu_route(
+    devices: &[oid_model_runner::DeviceCapability],
+    backend: oid_model_runner::ExecutionBackend,
+) -> Result<&oid_model_runner::DeviceCapability, RuntimeError> {
+    let mut matching = devices
+        .iter()
+        .filter(|device| device.backend == backend && device.compiled && device.available);
     // The adapter binds the first registered device for the selected backend.
     let device = matching
         .next()
@@ -1173,13 +1386,6 @@ fn check_gpu_route<'a>(
             message: format!("ambiguous accelerator identity for {}", device.name),
         });
     }
-    admit_device_memory(
-        device,
-        placement.policy,
-        resident_gpu_bytes,
-        model_bytes,
-        policy,
-    )?;
     Ok(device)
 }
 
@@ -1463,17 +1669,33 @@ impl RuntimeService for MarinaRuntime {
                 retryable: true,
             });
         }
+        let configured = configured_placement()?;
+        let hardware = self.hardware.snapshot();
+        let kv_rate = artifact_kv_rate(&model);
+        let footprint =
+            kv_rate.and_then(|_| automatic_layer_footprint(&model, &configured, &hardware));
+        // Bounded header analysis can outlive the original pressure snapshot.
+        // Re-sample before admission and rebuild the plan against current limits.
+        let hardware = if footprint.is_some() {
+            self.hardware.snapshot()
+        } else {
+            hardware
+        };
         let estimated_model_bytes = model
             .memory_requirement_mb
             .checked_mul(1_048_576)
             .ok_or_else(|| {
                 RuntimeError::ModelLifecycle("model memory estimate overflow".to_owned())
             })?;
+        let estimated_model_bytes = footprint
+            .as_ref()
+            .map_or(estimated_model_bytes, |footprint| {
+                estimated_model_bytes.max(footprint.file_bytes)
+            });
         let peak_estimated_model_bytes = peak_model_footprint(
             estimated_model_bytes,
             self.resource_policy.load_peak_percent,
         );
-        let hardware = self.hardware.snapshot();
         let accounting = self.accounting(&hardware).ok_or_else(|| {
             RuntimeError::ModelLifecycle("resource accounting unavailable".to_owned())
         })?;
@@ -1481,8 +1703,6 @@ impl RuntimeService for MarinaRuntime {
             .resident_weight_bytes
             .saturating_add(accounting.retained_context_bytes)
             .saturating_add(accounting.active_context_bytes);
-        let configured = configured_placement()?;
-        let kv_rate = artifact_kv_rate(&model);
         let context_bytes = context_reservation(DEFAULT_CONTEXT_SIZE, kv_rate)?;
         let evaluation = PlacementEvaluation {
             hardware: &hardware,
@@ -1491,7 +1711,6 @@ impl RuntimeService for MarinaRuntime {
             model_bytes: estimated_model_bytes,
             context_bytes,
         };
-        evaluation.host_load_check()?;
         let native = self.backends.memory_capabilities();
         if native
             .as_ref()
@@ -1501,14 +1720,17 @@ impl RuntimeService for MarinaRuntime {
                 "native execution library is unavailable; use a native Talvik build",
             ));
         }
-        let execution = admit_load_placement(
-            &configured,
-            &hardware,
-            accounting.dedicated_vram_weight_bound_bytes,
-            evaluation.gpu_weight_envelope(),
-            &self.resource_policy,
-            native.is_some(),
-        )?;
+        let execution = evaluation.executable(&configured, footprint.as_ref(), native.is_some())?;
+        if execution.automatic_offload.is_some()
+            && footprint.as_ref().is_none_or(|footprint| {
+                !footprint.still_matches(std::path::Path::new(&model.location))
+            })
+        {
+            return Err(RuntimeError::ModelLifecycle(
+                "model artifact changed after layer inspection; retry placement with fresh evidence"
+                    .to_owned(),
+            ));
+        }
         let load_bytes = peak_estimated_model_bytes.saturating_add(context_bytes);
         self.bus.publish(&RuntimeEvent::ModelLoading(id.to_owned()));
         self.models.set_status(id, &ModelStatus::Loading)?;
@@ -2043,12 +2265,16 @@ impl RuntimeService for MarinaRuntime {
                 "native static placement planning",
             ));
         }
+        let configured = configured_placement()?;
         let hardware = self.hardware.snapshot();
         let accounting = self.accounting(&hardware).ok_or_else(|| {
             RuntimeError::ModelLifecycle("resource accounting unavailable".to_owned())
         })?;
         let path = std::path::Path::new(&model.location);
         let facts = crate::gguf::inspect(path).ok();
+        let kv_rate = facts.as_ref().and_then(crate::gguf::estimate_kv);
+        let footprint =
+            kv_rate.and_then(|_| automatic_layer_footprint(&model, &configured, &hardware));
         let layers = facts
             .as_ref()
             .and_then(|facts| facts.block_count)
@@ -2064,7 +2290,9 @@ impl RuntimeService for MarinaRuntime {
                     "placement estimate unavailable: registered weight size is unknown or too large"
                         .to_owned(),
             })?;
-        let kv_rate = facts.as_ref().and_then(crate::gguf::estimate_kv);
+        let model_bytes = footprint.as_ref().map_or(model_bytes, |footprint| {
+            model_bytes.max(footprint.file_bytes)
+        });
         let declared_context = facts
             .as_ref()
             .and_then(|facts| facts.context)
@@ -2077,18 +2305,8 @@ impl RuntimeService for MarinaRuntime {
             model_bytes,
             context_bytes: context_reservation(DEFAULT_CONTEXT_SIZE, kv_rate)?,
         };
-        let configured = configured_placement()?;
         let mut plan = evaluation.recommend(&configured, layers);
-        match evaluation.host_load_check().and_then(|()| {
-            admit_load_placement(
-                &configured,
-                &hardware,
-                accounting.dedicated_vram_weight_bound_bytes,
-                evaluation.gpu_weight_envelope(),
-                &self.resource_policy,
-                true,
-            )
-        }) {
+        match evaluation.executable(&configured, footprint.as_ref(), true) {
             Ok(execution) => plan.execution = Some(execution),
             Err(error) => plan.execution_rejection = Some(error.to_string()),
         }
@@ -2170,6 +2388,123 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn automatic_offload_rejects_context_growth_beyond_its_reservation() {
+        assert!(super::validate_automatic_context(4096, Some(4096)).is_ok());
+        assert!(super::validate_automatic_context(4097, None).is_ok());
+        assert!(matches!(
+            super::validate_automatic_context(4097, Some(4096)),
+            Err(oid_shared::RuntimeError::ResourceAdmission {
+                retryable: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn automatic_partial_offload_recalculates_from_current_vram_and_keeps_explicit_layers() {
+        use oid_model_runner::{
+            DeviceCapability, ExecutionBackend, PlacementPolicy, PlacementRequest,
+        };
+        let gpu = DeviceCapability {
+            backend: ExecutionBackend::Cuda,
+            name: "CUDA0".to_owned(),
+            compiled: true,
+            available: true,
+            free_memory_bytes: Some(90),
+            total_memory_bytes: Some(120),
+            shared_memory: Some(false),
+        };
+        let mut hardware = HardwareSnapshot {
+            available_ram_bytes: Some(1000),
+            accelerator_devices: vec![
+                gpu.clone(),
+                DeviceCapability {
+                    backend: ExecutionBackend::Cpu,
+                    name: "legacy CPU".to_owned(),
+                    shared_memory: Some(true),
+                    ..gpu
+                },
+            ],
+            ..HardwareSnapshot::default()
+        };
+        let footprint = crate::gguf::LayerFootprint {
+            tensor_bytes: 100,
+            file_bytes: 104,
+            largest_layers: vec![30, 55, 75, 90],
+            other_bytes: 10,
+            modified: None,
+        };
+        let mut policy = ResourcePolicy {
+            load_peak_percent: 100,
+            safety_margin_bytes: 0,
+            vram_reserve_bytes: 3,
+            runtime_overhead_bytes: 1,
+            gpu_memory_budget_bytes: Some(100),
+            ..ResourcePolicy::default()
+        };
+        let request = PlacementRequest {
+            backend: ExecutionBackend::Cuda,
+            policy: PlacementPolicy::GpuPreferred,
+            ..PlacementRequest::default()
+        };
+        let evaluate = |host: &HardwareSnapshot,
+                        policy: &ResourcePolicy,
+                        request: &PlacementRequest,
+                        resident| {
+            super::PlacementEvaluation {
+                hardware: host,
+                policy,
+                accounting: crate::api::ResourceAccounting {
+                    dedicated_vram_weight_bound_bytes: resident,
+                    dedicated_vram_context_bound_bytes: 2,
+                    ..Default::default()
+                },
+                model_bytes: 104,
+                context_bytes: 4,
+            }
+            .executable(request, Some(&footprint), true)
+        };
+        let plan = evaluate(&hardware, &policy, &request, 0).unwrap();
+        assert_eq!(plan.selected.gpu_layers, Some(1));
+        assert_eq!(plan.automatic_offload.unwrap().required_free_vram_bytes, 79);
+        hardware.accelerator_devices[0].free_memory_bytes = Some(101);
+        assert_eq!(
+            evaluate(&hardware, &policy, &request, 0)
+                .unwrap()
+                .selected
+                .gpu_layers,
+            Some(2)
+        );
+        assert_eq!(
+            evaluate(&hardware, &policy, &request, 20)
+                .unwrap()
+                .selected
+                .gpu_layers,
+            Some(1)
+        );
+        let explicit = PlacementRequest {
+            gpu_layers: Some(3),
+            ..request.clone()
+        };
+        assert!(evaluate(&hardware, &policy, &explicit, 0).is_err());
+        hardware.accelerator_devices[0].free_memory_bytes = Some(78);
+        assert!(evaluate(&hardware, &policy, &request, 0).is_err());
+        policy.adaptive_placement = true;
+        assert_eq!(
+            evaluate(&hardware, &policy, &request, 0)
+                .unwrap()
+                .selected
+                .backend,
+            ExecutionBackend::Cpu
+        );
+        hardware.accelerator_devices[0].shared_memory = Some(true);
+        let shared_plan = evaluate(&hardware, &policy, &request, 0).unwrap();
+        assert!(shared_plan.automatic_offload.is_none());
+        hardware.available_ram_bytes = Some(50);
+        assert!(evaluate(&hardware, &policy, &request, 0).is_err());
+    }
+
+    #[test]
     fn executable_configuration_tries_eligible_gpus_in_order_and_keeps_explicit_routes() {
         use oid_model_runner::{
             DeviceCapability, ExecutionBackend, PlacementPolicy, PlacementRequest,
@@ -2197,7 +2532,8 @@ mod tests {
             gpu_layers: Some(7),
             ..PlacementRequest::default()
         };
-        let plan = super::admit_load_placement(&request, &hardware, 0, 100, &policy, true).unwrap();
+        let plan =
+            super::admit_load_placement(&request, &hardware, 0, 100, &policy, true, None).unwrap();
         assert_eq!(plan.selected.backend, ExecutionBackend::Vulkan);
         assert_eq!(plan.selected.gpu_layers, Some(7));
         assert_eq!(plan.device.as_deref(), Some("Vulkan0"));
@@ -2207,7 +2543,9 @@ mod tests {
             backend: ExecutionBackend::Cuda,
             ..request
         };
-        assert!(super::admit_load_placement(&explicit, &hardware, 0, 100, &policy, true).is_err());
+        assert!(
+            super::admit_load_placement(&explicit, &hardware, 0, 100, &policy, true, None).is_err()
+        );
     }
 
     #[test]
@@ -2241,12 +2579,13 @@ mod tests {
             ..PlacementRequest::default()
         };
         let policy = ResourcePolicy::default();
-        let plan = super::admit_load_placement(&request, &hardware, 0, 100, &policy, true).unwrap();
+        let plan =
+            super::admit_load_placement(&request, &hardware, 0, 100, &policy, true, None).unwrap();
         assert_eq!(plan.selected.backend, ExecutionBackend::Cpu);
         assert!(plan.fallback_reason.is_some());
         hardware.accelerator_devices.remove(0);
-        let error =
-            super::admit_load_placement(&request, &hardware, 0, 100, &policy, true).unwrap_err();
+        let error = super::admit_load_placement(&request, &hardware, 0, 100, &policy, true, None)
+            .unwrap_err();
         assert!(error.to_string().contains("no usable portable CPU backend"));
     }
 
@@ -2383,17 +2722,22 @@ mod tests {
             policy: PlacementPolicy::GpuPreferred,
             ..PlacementRequest::default()
         };
-        assert!(super::admit_load_placement(&request, &hardware, 0, 100, &policy, false).is_err());
+        assert!(
+            super::admit_load_placement(&request, &hardware, 0, 100, &policy, false, None).is_err()
+        );
         policy.adaptive_placement = true;
         let admitted =
-            super::admit_load_placement(&request, &hardware, 0, 100, &policy, false).unwrap();
+            super::admit_load_placement(&request, &hardware, 0, 100, &policy, false, None).unwrap();
         assert_eq!(admitted.selected.backend, ExecutionBackend::Cpu);
         assert!(admitted.fallback_reason.unwrap().contains("device=device"));
         let required = PlacementRequest {
             policy: PlacementPolicy::GpuRequired,
             ..request
         };
-        assert!(super::admit_load_placement(&required, &hardware, 0, 100, &policy, false).is_err());
+        assert!(
+            super::admit_load_placement(&required, &hardware, 0, 100, &policy, false, None)
+                .is_err()
+        );
     }
 
     #[test]
