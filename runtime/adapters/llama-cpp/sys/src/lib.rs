@@ -16,7 +16,7 @@ use std::io::Cursor;
 use std::sync::atomic::AtomicBool;
 #[cfg(native_llama_cpp)]
 use std::sync::atomic::AtomicPtr;
-#[cfg(native_llama_cpp)]
+#[cfg(any(native_llama_cpp, test))]
 use std::sync::atomic::Ordering;
 #[cfg(native_llama_cpp)]
 use std::sync::Mutex;
@@ -574,6 +574,34 @@ fn required_text_context(limit: u32, prompt_tokens: usize, max_tokens: u32) -> u
         .unwrap_or(u32::MAX)
         .saturating_add(max_tokens)
         .min(limit)
+}
+
+#[cfg(any(native_llama_cpp, test))]
+fn text_context_retry_capacity(limit: u32, required: u32, preferred: u32) -> Option<u32> {
+    let capacity = required
+        .max(512)
+        .div_ceil(256)
+        .saturating_mul(256)
+        .min(limit);
+    (capacity >= required && capacity < preferred).then_some(capacity)
+}
+
+#[cfg(any(native_llama_cpp, test))]
+fn allocate_context<T>(
+    preferred: u32,
+    fallback: Option<u32>,
+    cancelled: &AtomicBool,
+    mut create: impl FnMut(u32) -> Option<T>,
+) -> Option<(T, u32)> {
+    for capacity in std::iter::once(preferred).chain(fallback) {
+        if cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        if let Some(context) = create(capacity) {
+            return Some((context, capacity));
+        }
+    }
+    None
 }
 
 #[cfg(native_llama_cpp)]
@@ -1824,15 +1852,17 @@ impl NativeModel {
             // Multimodal position accounting retains its qualified full limit.
             let required_context_size =
                 required_text_context(context_size, prompt_count, max_tokens);
-            let allocated_context_size = if images.is_empty() {
+            let preferred_context_size = if images.is_empty() {
                 text_context_capacity(context_size, prompt_count, max_tokens)
             } else {
                 context_size
             };
-            let physical_batch = if images.is_empty() {
-                self.execution.prompt_batch(allocated_context_size)
-            } else {
-                allocated_context_size.min(512)
+            let prompt_batch = |capacity| {
+                if images.is_empty() {
+                    self.execution.prompt_batch(capacity)
+                } else {
+                    capacity.min(512)
+                }
             };
             let mut persistent = self
                 .context
@@ -1919,11 +1949,8 @@ impl NativeModel {
                 }
                 let threads = i32::try_from(self.execution.workers.threads).unwrap_or(i32::MAX);
                 let mut context_params = ContextParams {
-                    n_ctx: allocated_context_size,
                     // Keep graph reservation bounded. Prompts larger than this
                     // physical batch are decoded incrementally below.
-                    n_batch: physical_batch,
-                    n_ubatch: physical_batch,
                     n_outputs_max: 1,
                     n_outputs_max_per_seq: 1,
                     n_threads: threads,
@@ -1935,10 +1962,31 @@ impl NativeModel {
                 });
                 context_params.abort_callback = Some(abort_callback);
                 context_params.abort_callback_data = std::ptr::from_ref(&*relay).cast_mut().cast();
-                let pointer = unsafe { ffi::llama_init_from_model(self.pointer, context_params) };
-                if pointer.is_null() {
-                    return Err("llama.cpp could not create a context".to_owned());
-                }
+                let fallback = if images.is_empty() {
+                    text_context_retry_capacity(
+                        context_size,
+                        required_context_size,
+                        preferred_context_size,
+                    )
+                } else {
+                    None
+                };
+                let (pointer, allocated_context_size) =
+                    allocate_context(preferred_context_size, fallback, cancelled, |capacity| {
+                        context_params.n_ctx = capacity;
+                        context_params.n_batch = prompt_batch(capacity);
+                        context_params.n_ubatch = context_params.n_batch;
+                        let pointer =
+                            unsafe { ffi::llama_init_from_model(self.pointer, context_params) };
+                        (!pointer.is_null()).then_some(pointer)
+                    })
+                    .ok_or_else(|| {
+                        if cancelled.load(Ordering::SeqCst) {
+                            "generation cancelled".to_owned()
+                        } else {
+                            "llama.cpp could not create a context".to_owned()
+                        }
+                    })?;
                 eprintln!("llama.cpp context allocation requested_tokens={context_size} allocated_tokens={allocated_context_size}");
                 persistent.replace(PersistentContext {
                     pointer,
@@ -1956,11 +2004,11 @@ impl NativeModel {
                         && checkpoint_positions.contains(&checkpoint.tokens.len())
                 });
             }
-            let relay = persistent
+            let cached = persistent
                 .as_ref()
-                .ok_or_else(|| "native context cache disappeared".to_owned())?
-                .relay
-                .as_ref();
+                .ok_or_else(|| "native context cache disappeared".to_owned())?;
+            let physical_batch = prompt_batch(cached.allocated_context_size);
+            let relay = cached.relay.as_ref();
             let _cancellation_guard = CancellationGuard(std::ptr::from_ref(relay));
             let grammar_source = grammar
                 .map(CString::new)
@@ -2457,6 +2505,39 @@ mod tests {
             32768
         );
         assert_eq!(super::text_context_capacity(0, 0, 0), 0);
+    }
+
+    #[test]
+    fn text_context_retries_only_with_a_fitting_bounded_allocation() {
+        use super::{allocate_context, text_context_retry_capacity};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        assert_eq!(text_context_retry_capacity(32768, 8080, 16384), Some(8192));
+        assert_eq!(text_context_retry_capacity(5000, 5000, 5000), None);
+        assert_eq!(text_context_retry_capacity(128, 100, 128), None);
+        let cancel = AtomicBool::new(false);
+        let mut attempts = Vec::new();
+        let result = allocate_context(16384, Some(8192), &cancel, |capacity| {
+            attempts.push(capacity);
+            (capacity == 8192).then_some("context")
+        });
+        assert_eq!(attempts, [16384, 8192]);
+        assert_eq!(result, Some(("context", 8192)));
+
+        attempts.clear();
+        let result = allocate_context(16384, Some(8192), &cancel, |capacity| {
+            attempts.push(capacity);
+            cancel.store(true, Ordering::SeqCst);
+            None::<()>
+        });
+        assert_eq!(attempts, [16384]);
+        assert_eq!(result, None);
+        cancel.store(false, Ordering::SeqCst);
+        let result = allocate_context(16384, Some(8192), &cancel, |capacity| {
+            assert_eq!(capacity, 16384);
+            Some(())
+        });
+        assert_eq!(result, Some(((), 16384)));
     }
 
     #[test]

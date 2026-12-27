@@ -293,6 +293,21 @@ Offline fixtures cover exact budget boundaries, overflow, disabled caching,
 prefix matching and context sizing. Real-model output parity and target
 allocation evidence remain open for this change.
 
+### Text context retry after allocation refusal
+
+If the native allocator refuses the preferred text context, Talvik retries
+at most once with the smallest existing allocation unit that still fits the
+prompt and output budget within the logical context limit. It retries only
+when that capacity is strictly smaller. Cancellation ends the attempt.
+Retained contexts use their allocated capacity for the physical batch limit.
+Multimodal allocation, requested token limits, scheduler ownership, and
+prompt-prefix validation remain unchanged.
+
+The focused offline fixtures cover exact fit, bounded growth, unsuccessful
+preferred allocation, cancellation before retry, cache prefix validation,
+checkpoint limits and native cancel classification. Target qualification
+still needs output parity, allocation evidence and bounded recovery.
+
 ### Tool action follow-through, 2026-11-01
 
 A real IDE build-only request ended in narration without a terminal invocation.
