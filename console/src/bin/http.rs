@@ -655,6 +655,14 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
             "reason": threads.reason
         })),
         "hardware_adaptation": inventory.adaptation,
+        "pressure": inventory.pressure.map(|pressure| json!({
+            "host": pressure_pool_json(pressure.host),
+            "dedicated_devices": pressure.dedicated_devices.iter().map(|(index, backend, device, pool)| json!({
+                "index": index, "backend": backend, "device": device, "pool": pressure_pool_json(*pool)
+            })).collect::<Vec<_>>(),
+            "cooldown_remaining_ms": pressure.cooldown_remaining_ms,
+            "last_decision": pressure.last_decision
+        })),
         "accelerators": accelerators,
         "model_storage": inventory.model_storage.map(|storage| json!({
             "total_bytes": storage.capacity.total_bytes,
@@ -688,6 +696,14 @@ fn resource_inventory_json(inventory: oid_runtime::api::ResourceInventory) -> Va
             "id": backend.id,
             "static_gpu_layer_limit": backend.static_gpu_layer_limit
         }))
+    })
+}
+
+fn pressure_pool_json(pool: oid_runtime::api::PressurePool) -> Value {
+    json!({
+        "status": pool.status.as_str(),
+        "available_bytes": pool.available_bytes,
+        "last_known_age_ms": pool.last_known_age_ms
     })
 }
 
@@ -4805,6 +4821,8 @@ mod tests {
 
     #[test]
     fn resource_inventory_preserves_unknown_ram_and_exhausted_storage() {
+        use oid_runtime::api::{MemoryPressure, PressurePool, ResourcePressure};
+
         let inventory = oid_runtime::api::ResourceInventory {
             model_storage: Some(oid_runtime::hardware::ModelStorageCapacity {
                 capacity: oid_runtime::hardware::MemoryCapacity {
@@ -4813,6 +4831,14 @@ mod tests {
                 },
                 nvme_detected: true,
             }),
+            pressure: Some(ResourcePressure {
+                host: PressurePool {
+                    status: MemoryPressure::Stale,
+                    last_known_age_ms: Some(250),
+                    ..PressurePool::default()
+                },
+                ..ResourcePressure::default()
+            }),
             ..Default::default()
         };
         let response = super::resource_inventory_json(inventory);
@@ -4820,6 +4846,9 @@ mod tests {
         assert_eq!(response["model_storage"]["available_bytes"], 0);
         assert_eq!(response["model_storage"]["nvme_detected"], true);
         assert!(response["budgets"].is_null());
+        assert_eq!(response["pressure"]["host"]["status"], "stale");
+        assert_eq!(response["pressure"]["host"]["last_known_age_ms"], 250);
+        assert!(response["pressure"]["host"]["available_bytes"].is_null());
     }
 
     #[test]

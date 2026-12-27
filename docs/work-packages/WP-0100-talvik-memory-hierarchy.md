@@ -62,6 +62,41 @@ Inventory and admission are partial implementation milestones. GPU container
 qualification (CAP-026) remains a separate WP-0100 obligation, including a
 native GPU-container smoke run on a supported host.
 
+## Adaptive runtime pressure and recovery
+
+The runtime classifies effective host and dedicated VRAM headroom on demand
+using existing hardware snapshots. The host threshold is the safety margin
+plus runtime overhead. The device threshold is the VRAM reserve. Shared
+accelerator memory is represented by the host pool. Recovery from either
+pressure status requires the relevant threshold plus
+`TALVIK_PRESSURE_HYSTERESIS_BYTES` (default 128 MiB).
+
+An enabled automatic-eviction policy may reclaim an idle resident model
+after a retryable memory rejection using the existing LRU and per-request
+recovery budget. `TALVIK_PRESSURE_COOLDOWN_SECONDS` (default 2) limits
+pressure-driven eviction between recovery attempts for separate requests.
+The explicit resident-count policy retains its existing path. Fresh host
+telemetry is required for pressure recovery. Unknown device capacity cannot
+justify eviction. A measured dedicated VRAM shortage at native pre-load
+validation can enter bounded recovery. Generic native load failures keep
+their existing error path.
+
+Placement is reevaluated on a new authorized load. Resident contexts keep
+their model identity, context, quantization, and placement while active. The
+runtime preserves reservations, pins, and idle retention. The existing
+admission policy and diagnostic snapshots continue to detect changes caused
+by other processes. Native allocation failure classification beyond measurable
+shortage, observed target pressure and recovery, and live tier movement
+remain open. See the [target qualification runbook](../reports/TALVIK-QUALIFICATION-RUNBOOK.md).
+
+Offline verification on the archive host passed 29 distinct focused tests,
+including pressure transitions, lost telemetry, duplicate dedicated devices,
+shared-pool accounting, cooldown, LRU and pinning, active reservation
+protection, lifecycle placement, pre-load guard behavior, and the additive
+HTTP schema. Scoped strict Clippy, workspace formatting, and diff checks
+also passed. No model execution or target memory-transfer measurements were
+performed.
+
 ## Unified resource accounting
 
 The runtime records resident weight estimates once, tracks the logical

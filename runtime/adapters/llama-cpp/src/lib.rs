@@ -365,7 +365,11 @@ impl LlamaCppModelRunner {
                         ModelState::Ready
                     };
                 }
-                return Err(ModelRunnerError::BackendFailure(error));
+                return Err(if error.starts_with(native::OBSERVED_VRAM_SHORTAGE) {
+                    ModelRunnerError::ResourceExhausted(error)
+                } else {
+                    ModelRunnerError::BackendFailure(error)
+                });
             }
         };
         let memory_bytes = model.memory_bytes();

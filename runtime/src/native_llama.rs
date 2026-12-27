@@ -86,7 +86,15 @@ impl LlamaCppAdapter {
                 device,
                 minimum_free_vram,
             )
-            .map_err(|error| RuntimeError::NativeBackend(error.to_string()))?;
+            .map_err(|error| match error {
+                oid_model_runner::ModelRunnerError::ResourceExhausted(message) => {
+                    RuntimeError::ResourceAdmission {
+                        retryable: true,
+                        message,
+                    }
+                }
+                error => RuntimeError::NativeBackend(error.to_string()),
+            })?;
         Ok(LoadedModel {
             model_id: loaded.model_id.to_string(),
             memory_bytes: loaded.memory_bytes.unwrap_or_default(),

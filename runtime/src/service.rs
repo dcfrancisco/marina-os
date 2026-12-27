@@ -105,6 +105,10 @@ pub struct ResourcePolicy {
     pub adaptive_placement: bool,
     /// Whether idle models may be automatically unloaded for a request.
     pub automatic_eviction: bool,
+    /// Additional free bytes needed to exit a pressured state.
+    pub pressure_hysteresis_bytes: u64,
+    /// Cooldown between separate memory-pressure eviction bursts.
+    pub pressure_cooldown: Duration,
     /// Maximum number of idle-model evictions for one request.
     pub recovery_budget: usize,
     /// Maximum queued/admission wait interval.
@@ -129,6 +133,8 @@ impl Default for ResourcePolicy {
             runtime_overhead_bytes: 0,
             adaptive_placement: false,
             automatic_eviction: true,
+            pressure_hysteresis_bytes: 128 * 1_048_576,
+            pressure_cooldown: Duration::from_secs(2),
             recovery_budget: 8,
             admission_timeout: Duration::from_secs(30),
             idle_retention: Duration::ZERO,
@@ -189,6 +195,18 @@ impl ResourcePolicy {
         {
             policy.recovery_budget = value;
         }
+        if let Ok(bytes) = std::env::var("TALVIK_PRESSURE_HYSTERESIS_BYTES")
+            .unwrap_or_default()
+            .parse()
+        {
+            policy.pressure_hysteresis_bytes = bytes;
+        }
+        if let Ok(seconds) = std::env::var("TALVIK_PRESSURE_COOLDOWN_SECONDS")
+            .unwrap_or_default()
+            .parse()
+        {
+            policy.pressure_cooldown = Duration::from_secs(seconds);
+        }
         if let Some(value) = std::env::var_os("TALVIK_ADMISSION_TIMEOUT_SECONDS")
             .and_then(|value| value.to_str().and_then(|value| value.parse().ok()))
         {
@@ -235,6 +253,7 @@ pub struct MarinaRuntime {
     execution: Arc<Mutex<BTreeMap<String, crate::api::ExecutionConfiguration>>>,
     pending_generations: Arc<Mutex<VecDeque<PendingGeneration>>>,
     resource_policy: ResourcePolicy,
+    pressure: Arc<Mutex<crate::service_pressure::PressureState>>,
 }
 
 impl MarinaRuntime {
@@ -296,6 +315,7 @@ impl MarinaRuntime {
             generation_memory: Arc::new(Mutex::new(GenerationMemory::default())),
             active_load_bytes: Arc::new(AtomicU64::new(0)),
             execution: Arc::new(Mutex::new(BTreeMap::new())),
+            pressure: Arc::new(Mutex::new(crate::service_pressure::PressureState::default())),
             pending_generations: Arc::new(Mutex::new(VecDeque::new())),
             resource_policy: ResourcePolicy::from_environment(),
         }
@@ -449,8 +469,10 @@ impl MarinaRuntime {
         let active_id = self
             .generation_memory
             .lock()
-            .ok()
-            .and_then(|memory| memory.active.as_ref().map(|active| active.model_id.clone()));
+            .ok()?
+            .active
+            .as_ref()
+            .map(|active| active.model_id.clone());
         let pinned = &self.resource_policy.pinned_models;
         let last_used = self.last_used.lock().ok()?;
         self.loaded
@@ -465,12 +487,87 @@ impl MarinaRuntime {
                     .get(*id)
                     .is_none_or(|used| used.elapsed() >= self.resource_policy.idle_retention)
             })
-            .min_by_key(|id| last_used.get(*id).copied().unwrap_or(self.started_at))
+            .min_by_key(|id| (last_used.get(*id).copied().unwrap_or(self.started_at), *id))
             .cloned()
+    }
+
+    fn observe_pressure(
+        &self,
+        hardware: &HardwareSnapshot,
+    ) -> Option<crate::api::ResourcePressure> {
+        let now = Instant::now();
+        let mut pressure = self.pressure.lock().ok()?;
+        pressure.observe(now, hardware, &self.resource_policy);
+        Some(pressure.report(now, &self.resource_policy))
+    }
+
+    fn reclaim_under_pressure(
+        &self,
+        requested: &str,
+        same_recovery: bool,
+        rejection: &RuntimeError,
+    ) -> Result<(), RuntimeError> {
+        let hardware = self.hardware.snapshot();
+        let now = Instant::now();
+        {
+            let mut pressure = self.pressure.lock().map_err(|_| {
+                RuntimeError::ModelLifecycle("pressure state unavailable".to_owned())
+            })?;
+            pressure.observe(now, &hardware, &self.resource_policy);
+            if hardware.admission_available_bytes().is_none() {
+                pressure
+                    .decision("eviction skipped: effective host telemetry is unknown".to_owned());
+                return Err(RuntimeError::ResourceAdmission {
+                    retryable: true,
+                    message: "memory recovery deferred until fresh host telemetry is available"
+                        .to_owned(),
+                });
+            }
+            if !pressure.may_reclaim(now, self.resource_policy.pressure_cooldown, same_recovery) {
+                pressure.decision("eviction skipped: recovery active or cooling down".to_owned());
+                return Err(RuntimeError::ResourceAdmission {
+                    retryable: true,
+                    message: "memory recovery is active or cooling down; retry after the configured interval".to_owned(),
+                });
+            }
+            pressure.begin_reclaim();
+        }
+        let Some(candidate) = self.eviction_candidate(requested) else {
+            if let Ok(mut pressure) = self.pressure.lock() {
+                pressure.finish_reclaim(
+                    now,
+                    false,
+                    "eviction skipped: no eligible idle model".to_owned(),
+                );
+            }
+            return Err(RuntimeError::ResourceAdmission {
+                retryable: true,
+                message: "memory admission failed: no idle, unpinned resident model is reclaimable"
+                    .to_owned(),
+            });
+        };
+        let outcome = RuntimeService::model_unload(self, &candidate);
+        let reason = match rejection {
+            RuntimeError::ResourceAdmission { message, .. } => message.as_str(),
+            _ => "resource admission unavailable",
+        };
+        let decision = if outcome.is_ok() {
+            format!(
+                "reclaimed idle model {candidate} after admission rejected {requested}: {reason}"
+            )
+        } else {
+            format!("unable to reclaim idle model {candidate} after admission rejected {requested}")
+        };
+        if let Ok(mut pressure) = self.pressure.lock() {
+            pressure.finish_reclaim(Instant::now(), outcome.is_ok(), decision.clone());
+        }
+        self.bus.publish(&RuntimeEvent::WarningRaised(decision));
+        outcome
     }
 
     fn recover_for_generation(&self, request: &GenerationRequest) -> Result<(), RuntimeError> {
         let mut attempts = 0;
+        let mut pressure_reclaimed = false;
         loop {
             let loaded = self
                 .loaded
@@ -478,6 +575,7 @@ impl MarinaRuntime {
                 .map_err(|_| RuntimeError::ModelLifecycle("loader unavailable".to_owned()))?;
             let resident = loaded.contains_key(&request.model_id);
             drop(loaded);
+            let mut rejection = None;
             if resident {
                 match self.admit_generation(request) {
                     Ok(_) => {
@@ -489,7 +587,7 @@ impl MarinaRuntime {
                             retryable: false, ..
                         },
                     ) => return Err(error),
-                    Err(_) => {}
+                    Err(error) => rejection = Some(error),
                 }
             }
             if attempts >= self.resource_policy.recovery_budget
@@ -532,28 +630,21 @@ impl MarinaRuntime {
                         self.touch_model(&request.model_id);
                         continue;
                     }
-                    Err(RuntimeError::ResourceAdmission {
-                        retryable: true, ..
-                    }) => {}
+                    Err(
+                        error @ RuntimeError::ResourceAdmission {
+                            retryable: true, ..
+                        },
+                    ) => rejection = Some(error),
                     Err(error) => return Err(error),
                 }
             }
-            let Some(candidate) = self.eviction_candidate(&request.model_id) else {
-                return Err(RuntimeError::ResourceAdmission {
-                    retryable: true,
-                    message:
-                        "memory admission failed: no idle, unpinned resident model is reclaimable"
-                            .to_owned(),
-                });
-            };
-            self.bus.publish(&RuntimeEvent::WarningRaised(format!(
-                "reclaiming idle model {candidate} for generation {} (attempt {})",
-                request.model_id,
-                attempts + 1
-            )));
-            self.bus
-                .publish(&RuntimeEvent::ModelUnloading(candidate.clone()));
-            RuntimeService::model_unload(self, &candidate)?;
+            let rejection = rejection.ok_or_else(|| {
+                RuntimeError::ModelLifecycle(
+                    "recovery has no failed admission to act on".to_owned(),
+                )
+            })?;
+            self.reclaim_under_pressure(&request.model_id, pressure_reclaimed, &rejection)?;
+            pressure_reclaimed = true;
             attempts += 1;
         }
     }
@@ -1401,7 +1492,7 @@ fn admit_device_memory(
             || policy.gpu_memory_budget_bytes.is_some() =>
         {
             return Err(RuntimeError::ResourceAdmission {
-                retryable: true,
+                retryable: false,
                 message: format!(
                     "GPU memory admission unavailable: memory pool for {} is unknown",
                     device.name
@@ -1417,7 +1508,7 @@ fn admit_device_memory(
     let available = device
         .free_memory_bytes
         .ok_or_else(|| RuntimeError::ResourceAdmission {
-            retryable: true,
+            retryable: false,
             message: format!(
                 "GPU memory admission unavailable for {}: free dedicated VRAM is unknown",
                 device.name
@@ -1856,8 +1947,12 @@ impl RuntimeService for MarinaRuntime {
         let active_model = self
             .generation_memory
             .lock()
-            .ok()
-            .and_then(|memory| memory.active.as_ref().map(|active| active.model_id.clone()));
+            .map_err(|_| {
+                RuntimeError::ModelLifecycle("active request state unavailable".to_owned())
+            })?
+            .active
+            .as_ref()
+            .map(|active| active.model_id.clone());
         if active_model.as_deref() == Some(id) {
             return Err(RuntimeError::ModelLifecycle(format!(
                 "cannot unload model {id} while its generation is active"
@@ -2204,6 +2299,7 @@ impl RuntimeService for MarinaRuntime {
         let hardware = self.hardware.snapshot();
         let backend = self.backends.memory_capabilities();
         crate::api::ResourceInventory {
+            pressure: self.observe_pressure(&hardware),
             accounting: self.accounting(&hardware),
             threads: Some(oid_model_runner::execution_config::current_thread_plan()),
             adaptation: Some(crate::hardware::machine::adaptation_inventory(
@@ -2386,6 +2482,68 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{mpsc, Arc};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn pressure_recovery_cools_down_between_requests_and_preserves_resident_models() {
+        let root = temporary_root("pressure-cooldown");
+        let mut runtime = MarinaRuntime::start_with_backend_and_hardware(
+            RuntimeConfig {
+                model_directory: Some(root.join("models")),
+                registry_path: Some(root.join("models.registry")),
+                ..RuntimeConfig::default()
+            },
+            EventBus::new(),
+            Box::new(MockBackend),
+            HardwareService::from_snapshot(HardwareSnapshot {
+                available_ram_bytes: Some(4 * 1_073_741_824),
+                ..HardwareSnapshot::default()
+            }),
+        );
+        runtime.resource_policy.pressure_cooldown = Duration::from_secs(3600);
+        for id in ["alpha", "beta"] {
+            runtime
+                .models
+                .register(ModelMetadata {
+                    id: id.to_owned(),
+                    name: id.to_owned(),
+                    family: "fixture".to_owned(),
+                    backend: "mock".to_owned(),
+                    quantization: "fixture".to_owned(),
+                    context_window: 4096,
+                    memory_requirement_mb: 1,
+                    capabilities: Vec::new(),
+                    status: ModelStatus::Registered,
+                    checksum: None,
+                    location: "unused.gguf".to_owned(),
+                    vision_projector_location: None,
+                })
+                .unwrap();
+            runtime.model_load(id).unwrap();
+        }
+        let rejected = oid_shared::RuntimeError::ResourceAdmission {
+            retryable: true,
+            message: "fixture memory limit".to_owned(),
+        };
+        runtime
+            .reclaim_under_pressure("request-model", false, &rejected)
+            .unwrap();
+        let resident = runtime.snapshot().loaded_models;
+        assert_eq!(resident.len(), 1);
+        let error = runtime
+            .reclaim_under_pressure("other-request-model", false, &rejected)
+            .unwrap_err();
+        assert!(error.to_string().contains("cooling down"));
+        assert_eq!(runtime.snapshot().loaded_models, resident);
+        assert!(
+            runtime
+                .resource_inventory()
+                .pressure
+                .unwrap()
+                .cooldown_remaining_ms
+                > 0
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn automatic_offload_rejects_context_growth_beyond_its_reservation() {

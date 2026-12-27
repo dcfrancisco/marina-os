@@ -3614,6 +3614,9 @@ fn admitted_device_matches<'a>(mut devices: impl Iterator<Item = &'a str>, expec
     devices.next() == Some(expected) && !devices.any(|device| device == expected)
 }
 
+/// Internal load diagnostic prefix for a measured dedicated-VRAM shortfall.
+pub const OBSERVED_VRAM_SHORTAGE: &str = "observed dedicated GPU headroom is insufficient";
+
 #[cfg(native_llama_cpp)]
 fn select_load_device(
     devices: &[(usize, NativeDevice)],
@@ -3642,15 +3645,20 @@ fn select_load_device(
         })?;
     if let Some(required) = minimum_free_vram {
         let device = &devices[index].1;
-        if device.shared_memory != Some(false)
-            || device
-                .free_memory_bytes
-                .is_none_or(|available| available < required)
-        {
-            return Err(format!(
-                "dedicated GPU headroom changed before loading {}; need {required} free bytes, refresh the execution plan",
-                device.name
-            ));
+        match (device.shared_memory, device.free_memory_bytes) {
+            (Some(false), Some(available)) if available >= required => {}
+            (Some(false), Some(available)) => {
+                return Err(format!(
+                    "{OBSERVED_VRAM_SHORTAGE} for {}: available={available} required={required}",
+                    device.name,
+                ))
+            }
+            _ => {
+                return Err(format!(
+                "dedicated GPU headroom is unknown before loading {}; refresh the execution plan",
+                device.name,
+            ))
+            }
         }
     }
     Ok(index)

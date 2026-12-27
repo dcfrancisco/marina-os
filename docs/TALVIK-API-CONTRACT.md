@@ -46,6 +46,16 @@ memory pool are reported separately. A shared accelerator uses the host pool.
 Unknown values are JSON `null`, including when the native runtime has no
 capacity observation. Reported zero free bytes indicate exhaustion.
 
+The optional `pressure` object reports effective host RAM and up to 64
+dedicated device pools by snapshot index, backend, and device name. Pool states
+are `normal`, `pressured`, `unknown` (no observation), and `stale`
+(previous observation, current value unavailable). Each pool includes
+`available_bytes` and `last_known_age_ms`. The object also reports
+`cooldown_remaining_ms` and the most recent pressure recovery decision.
+Pressure classifications refresh at most every 250 ms on demand. Lost readings
+clear reported bytes immediately. Admission continues to use fresh snapshots,
+reservations, and the configured ceilings.
+
 On Linux, `model_storage` describes the filesystem of the configured model
 directory, or the primary Talvik model directory when unconfigured. It reports
 filesystem capacity available to the service user. `nvme_detected` is true

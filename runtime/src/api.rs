@@ -48,6 +48,57 @@ pub struct ResourceAccounting {
     pub active_load_bytes: u64,
 }
 
+/// Status of a memory pool relative to configured pressure margins.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MemoryPressure {
+    /// Reliable headroom is at or above the relevant threshold.
+    Normal,
+    /// Reliable headroom is below the pressure or hysteresis exit threshold.
+    Pressured,
+    /// A previous reading exists but current capacity is unavailable.
+    Stale,
+    /// No usable reading has been observed.
+    #[default]
+    Unknown,
+}
+
+impl MemoryPressure {
+    /// Stable diagnostics label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Pressured => "pressured",
+            Self::Stale => "stale",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Pressure status and telemetry for one memory pool.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PressurePool {
+    /// Most recent usable reading, absent when current evidence is stale or unknown.
+    pub available_bytes: Option<u64>,
+    /// Classified pressure state.
+    pub status: MemoryPressure,
+    /// Age of the most recent known reading.
+    pub last_known_age_ms: Option<u128>,
+}
+
+/// Request-driven pressure diagnostics. Admission uses live limits.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ResourcePressure {
+    /// Effective host pool pressure, including shared accelerators.
+    pub host: PressurePool,
+    /// Dedicated pools by backend and device label.
+    pub dedicated_devices: Vec<(usize, String, String, PressurePool)>,
+    /// Time remaining before a new pressure recovery may evict.
+    pub cooldown_remaining_ms: u128,
+    /// Most recent request-scoped recovery decision.
+    pub last_decision: Option<String>,
+}
+
 /// Runtime resource diagnostics. Storage capacity is never inference memory.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ResourceInventory {
@@ -67,6 +118,8 @@ pub struct ResourceInventory {
     pub threads: Option<oid_model_runner::execution_config::ThreadPlan>,
     /// Read-only backend and device evidence collected for adaptation.
     pub adaptation: Option<serde_json::Value>,
+    /// Request-driven memory pressure and recovery diagnostics.
+    pub pressure: Option<ResourcePressure>,
 }
 
 /// One static placement option considered for a registered model.

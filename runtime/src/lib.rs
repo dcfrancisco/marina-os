@@ -21,6 +21,7 @@ pub mod models;
 pub mod native_llama;
 pub mod security;
 pub mod service;
+mod service_pressure;
 pub mod training;
 
 pub use api::{ResidentModelSnapshot, RuntimeApi, RuntimeService, RuntimeSnapshot};
