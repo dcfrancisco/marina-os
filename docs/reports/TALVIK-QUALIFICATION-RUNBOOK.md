@@ -64,6 +64,26 @@ the candidate's native library directory against that receipt before
 qualification. This workflow change was checked offline and awaits a
 hosted candidate run.
 
+On an authorized Unix host with at least two dedicated GPUs, save the
+current dense Qwen3 model placement response as `placement.json`. Use the
+same driver, device visibility and trusted staged candidate libraries that
+will be used by the daemon. Run the no-allocation qualification probe with
+the model's independently recorded digest:
+
+```sh
+python3 scripts/qualify-talvik-layer-split.py \
+  --source /path/to/llama.cpp --libraries /path/to/candidate/lib \
+  --expect /path/to/native-build-evidence.json --plan placement.json \
+  --model /path/to/qwen3.gguf --model-sha256 "$MODEL_SHA256" > split-sizing.json
+```
+
+The command compiles a small qualification-only shim, checks distinct
+physical GPU identities in admitted order, and reports native weight, context
+and scratch predictions plus unassigned buffers. A nonzero exit or nonempty
+`findings` means the preview did not pass. A passing no-allocation estimate
+still needs actual per-device allocation, contention and recovery evidence
+before dispatch is enabled. Run only synthetic fixtures on the Phenom.
+
 Use the platform setup helper to build the pinned llama.cpp and chat-template libraries. For an existing pinned checkout, the extra renderer can be built with:
 
 ```sh

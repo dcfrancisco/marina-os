@@ -1109,6 +1109,10 @@ impl MarinaRuntime {
         let mut preview = crate::layer_split::preview(&input, &devices)?;
         preview["backend"] = serde_json::json!(backend.as_str());
         preview["context_tokens"] = serde_json::json!(DEFAULT_CONTEXT_SIZE);
+        preview["physical_batch_tokens"] = serde_json::json!(
+            oid_model_runner::execution_config::current_execution_settings()
+                .prompt_batch(DEFAULT_CONTEXT_SIZE)
+        );
         Ok(Some(preview))
     }
 }

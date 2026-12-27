@@ -103,6 +103,7 @@ pub(crate) fn preview(
     Ok(json!({
         "status": "estimated",
         "execution_enabled": false,
+        "device_safety_reserve_bytes": input.reserve,
         "native_parameters": {
             "split_mode": "layer",
             "n_gpu_layers": slots,

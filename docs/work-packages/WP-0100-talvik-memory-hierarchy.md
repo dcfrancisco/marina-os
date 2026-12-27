@@ -330,6 +330,16 @@ and graph scratch with the `no_alloc` model/context probe or equivalent
 trusted measurement. Native pre-load revalidation and post-load accounting
 must include every selected device before enabling split execution.
 
+The target-only qualification size probe now uses the pinned
+`llama-ext.h` staging interface to read model, context and compute buffer
+sizes from a `no_alloc` context. It verifies ordered dedicated devices and
+distinct physical identities, accounts for host and unattributed buffers,
+and compares each result to the admitted preview, including the device
+safety reserve. It does not decode. Native dispatch stays disabled.
+The archive host compiled the probe with `-fsyntax-only` against b12060 and
+ran synthetic plan and sizing-report fixtures. A trusted-library target run
+is required before using this evidence to change runtime admission.
+
 ### Gemma 4 expert payload accounting
 
 The existing bounded GGUF storage inspection reports declared expert counts,
