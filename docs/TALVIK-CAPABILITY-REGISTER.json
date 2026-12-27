@@ -1447,16 +1447,20 @@
       "work_packages": [
         "WP-0100"
       ],
-      "implementation_status": "planned",
-      "implementation_evidence": "Planned. Current native load admits one selected device.",
-      "source_references": [],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. `runtime/src/service.rs` accounts for attributable dedicated-device reservations and selects one fitting, uniquely named device in backend order. The native guard binds that device. Offline `tests::admission_checks_the_device_the_native_planner_will_select` passed. Cross-device splitting remains open.",
+      "source_references": [
+        "runtime/src/service.rs"
+      ],
       "acceptance_criteria": "Observe per-device placement and memory, stable output, contention and bounded recovery on a supported multi-GPU host.",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "tests::admission_checks_the_device_the_native_planner_will_select"
+      ],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Planned. Current native load admits one selected device.",
+      "outstanding_limitations": "Partial. `runtime/src/service.rs` accounts for attributable dedicated-device reservations and selects one fitting, uniquely named device in backend order. The native guard binds that device. Offline `tests::admission_checks_the_device_the_native_planner_will_select` passed. Cross-device splitting remains open.",
       "dependencies": [],
       "approved_change": null
     },

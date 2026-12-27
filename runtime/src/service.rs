@@ -726,6 +726,98 @@ fn model_may_use_dedicated_vram(model: &LoadedModel, hardware: &HardwareSnapshot
     matches.peek().is_none() || matches.any(|device| device.shared_memory != Some(true))
 }
 
+fn device_reservation_inventory<'a>(
+    hardware: &HardwareSnapshot,
+    models: impl Iterator<Item = &'a LoadedModel>,
+    memory: &GenerationMemory,
+) -> serde_json::Value {
+    use oid_model_runner::ExecutionBackend;
+    use serde_json::json;
+
+    #[derive(Default)]
+    struct Reservation {
+        models: usize,
+        weight_bound: u64,
+        context_bound: u64,
+        unknown_weights: usize,
+    }
+    impl Reservation {
+        fn record(&mut self, model: &LoadedModel, memory: &GenerationMemory) {
+            let bytes = model.gpu_memory_bytes.unwrap_or(model.memory_bytes);
+            self.models += 1;
+            self.weight_bound = self.weight_bound.saturating_add(bytes);
+            self.context_bound = self
+                .context_bound
+                .saturating_add(memory.model_context_bound(&model.model_id));
+            self.unknown_weights += usize::from(bytes == 0);
+        }
+        fn report(&self) -> serde_json::Value {
+            json!({
+                "resident_models": self.models,
+                "weight_bound_bytes": self.weight_bound,
+                "context_bound_bytes": self.context_bound,
+                "unknown_weight_models": self.unknown_weights,
+            })
+        }
+    }
+
+    let devices = &hardware.accelerator_devices;
+    let mut reservations = BTreeMap::<usize, Reservation>::new();
+    let mut unattributed = Reservation::default();
+    for model in models.filter(|model| model_may_use_dedicated_vram(model, hardware)) {
+        let unique_dedicated = model.placement.as_ref().and_then(|placement| {
+            let mut matching = devices.iter().enumerate().filter(|(_, device)| {
+                device.compiled
+                    && device.available
+                    && device.backend == placement.selected_backend
+                    && placement.selected_device.as_deref() == Some(device.name.as_str())
+            });
+            let (index, device) = matching.next()?;
+            (device.shared_memory == Some(false) && matching.next().is_none()).then_some(index)
+        });
+        if let Some(index) = unique_dedicated {
+            reservations.entry(index).or_default().record(model, memory);
+        } else {
+            unattributed.record(model, memory);
+        }
+    }
+    let pools: Vec<_> = devices
+        .iter()
+        .enumerate()
+        .filter(|(_, device)| device.backend != ExecutionBackend::Cpu)
+        .map(|(index, device)| {
+            let reservation = (device.compiled
+                && device.available
+                && device.shared_memory == Some(false)
+                && devices
+                    .iter()
+                    .filter(|other| {
+                        other.compiled
+                            && other.available
+                            && other.backend == device.backend
+                            && other.name == device.name
+                    })
+                    .count()
+                    == 1)
+                .then(|| {
+                    reservations
+                        .get(&index)
+                        .map_or_else(|| Reservation::default().report(), Reservation::report)
+                });
+            json!({
+                "index": index,
+                "backend": device.backend.as_str(),
+                "device": device.name,
+                "shared_memory": device.shared_memory,
+                "available_bytes": device.free_memory_bytes,
+                "total_bytes": device.total_memory_bytes,
+                "reservation": reservation,
+            })
+        })
+        .collect();
+    json!({"devices": pools, "unattributed_dedicated_reservation": unattributed.report()})
+}
+
 #[cfg(test)]
 fn admit_memory(
     available: Option<u64>,
@@ -1311,7 +1403,10 @@ fn full_gpu_decision(
         gpu_layers: request.gpu_layers,
         admissible: Some(result.is_ok()),
         reason: match result {
-            Ok(_) => "registered backend and resource bounds accepted this device".to_owned(),
+            Ok(device) => format!(
+                "registered backend and resource bounds accepted {}",
+                device.name
+            ),
             Err(error) => error.to_string(),
         },
     }
@@ -1340,14 +1435,21 @@ fn partial_gpu_route(
     crate::api::PlacementCandidate,
     crate::api::AutomaticOffload,
 )> {
-    let device = first_gpu_route(devices, backend).ok()?;
-    let (layers, estimate) = partial?.estimate(device, resident_gpu_bytes, policy)?;
+    let partial = partial?;
+    let (device, (layers, estimate)) = unique_gpu_routes(devices, backend).find_map(|device| {
+        partial
+            .estimate(device, resident_gpu_bytes, policy)
+            .map(|estimate| (device, estimate))
+    })?;
     let candidate = crate::api::PlacementCandidate {
         mode: "gpu_auto_partial",
         backend: Some(backend),
         gpu_layers: Some(layers),
         admissible: Some(true),
-        reason: "validated tensor-group envelope fits dedicated memory".to_owned(),
+        reason: format!(
+            "validated tensor-group envelope fits dedicated memory on {}",
+            device.name
+        ),
     };
     Some((device.name.clone(), candidate, estimate))
 }
@@ -1419,39 +1521,46 @@ fn check_gpu_route<'a>(
     model_bytes: u64,
     policy: &ResourcePolicy,
 ) -> Result<&'a oid_model_runner::DeviceCapability, RuntimeError> {
-    let device = first_gpu_route(devices, placement.backend)?;
-    admit_device_memory(
-        device,
-        placement.policy,
-        resident_gpu_bytes,
-        model_bytes,
-        policy,
-    )?;
-    Ok(device)
+    let mut first_error = None;
+    for device in unique_gpu_routes(devices, placement.backend) {
+        match admit_device_memory(
+            device,
+            placement.policy,
+            resident_gpu_bytes,
+            model_bytes,
+            policy,
+        ) {
+            Ok(()) => return Ok(device),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    Err(
+        first_error.unwrap_or_else(|| RuntimeError::ResourceAdmission {
+            retryable: false,
+            message: "no uniquely identified usable accelerator; refresh the hardware inventory"
+                .to_owned(),
+        }),
+    )
 }
 
-fn first_gpu_route(
+fn unique_gpu_routes(
     devices: &[oid_model_runner::DeviceCapability],
     backend: oid_model_runner::ExecutionBackend,
-) -> Result<&oid_model_runner::DeviceCapability, RuntimeError> {
-    let mut matching = devices
-        .iter()
-        .filter(|device| device.backend == backend && device.compiled && device.available);
-    // The adapter binds the first registered device for the selected backend.
-    let device = matching
-        .next()
-        .ok_or_else(|| RuntimeError::ResourceAdmission {
-            retryable: true,
-            message: "admitted accelerator disappeared; retry with fresh hardware evidence"
-                .to_owned(),
-        })?;
-    if matching.any(|other| other.name == device.name) {
-        return Err(RuntimeError::ResourceAdmission {
-            retryable: true,
-            message: format!("ambiguous accelerator identity for {}", device.name),
-        });
-    }
-    Ok(device)
+) -> impl Iterator<Item = &oid_model_runner::DeviceCapability> {
+    let usable = move |device: &&oid_model_runner::DeviceCapability| {
+        device.backend == backend && device.compiled && device.available
+    };
+    devices.iter().filter(usable).filter(move |device| {
+        !device.name.is_empty()
+            && devices
+                .iter()
+                .filter(usable)
+                .filter(|other| other.name == device.name)
+                .count()
+                == 1
+    })
 }
 
 fn admit_device_memory(
@@ -2272,13 +2381,16 @@ impl RuntimeService for MarinaRuntime {
             .or_else(|| crate::config::talvik_home_directory().map(|home| home.join("models")));
         let hardware = self.hardware.snapshot();
         let backend = self.backends.memory_capabilities();
+        let mut adaptation =
+            crate::hardware::machine::adaptation_inventory(&hardware, backend.as_ref());
+        if let (Ok(memory), Ok(loaded)) = (self.generation_memory.lock(), self.loaded.lock()) {
+            adaptation["device_reservations"] =
+                device_reservation_inventory(&hardware, loaded.values(), &memory);
+        }
         crate::api::ResourceInventory {
             accounting: self.accounting(&hardware),
             threads: Some(oid_model_runner::execution_config::current_thread_plan()),
-            adaptation: Some(crate::hardware::machine::adaptation_inventory(
-                &hardware,
-                backend.as_ref(),
-            )),
+            adaptation: Some(adaptation),
             hardware,
             model_storage: model_directory
                 .as_deref()
@@ -2933,8 +3045,37 @@ mod tests {
             ..HardwareSnapshot::default()
         };
         assert!(!super::model_may_use_dedicated_vram(&model, &hardware));
+        let mut memory = super::GenerationMemory::default();
+        memory.retained_contexts.insert(model.model_id.clone(), 64);
+        let inventory = |hardware: &HardwareSnapshot| {
+            super::device_reservation_inventory(hardware, [&model].into_iter(), &memory)
+        };
+        assert!(inventory(&hardware)["devices"][0]["reservation"].is_null());
+        assert_eq!(
+            inventory(&hardware)["unattributed_dedicated_reservation"]["resident_models"],
+            0
+        );
         hardware.accelerator_devices[0].shared_memory = None;
         assert!(super::model_may_use_dedicated_vram(&model, &hardware));
+        assert_eq!(
+            inventory(&hardware)["unattributed_dedicated_reservation"]["weight_bound_bytes"],
+            100
+        );
+        hardware.accelerator_devices[0].shared_memory = Some(false);
+        assert_eq!(
+            inventory(&hardware)["devices"][0]["reservation"]["context_bound_bytes"],
+            64
+        );
+        hardware
+            .accelerator_devices
+            .push(hardware.accelerator_devices[0].clone());
+        let ambiguous = inventory(&hardware);
+        assert!(ambiguous["devices"][0]["reservation"].is_null());
+        assert!(ambiguous["devices"][1]["reservation"].is_null());
+        assert_eq!(
+            ambiguous["unattributed_dedicated_reservation"]["resident_models"],
+            1
+        );
     }
 
     #[test]
@@ -3002,8 +3143,8 @@ mod tests {
             free_memory_bytes: Some(1024),
             ..first.clone()
         };
-        let hardware = HardwareSnapshot {
-            accelerator_devices: vec![first, second],
+        let mut hardware = HardwareSnapshot {
+            accelerator_devices: vec![first],
             ..HardwareSnapshot::default()
         };
         let policy = ResourcePolicy {
@@ -3016,6 +3157,17 @@ mod tests {
         };
         let error = super::admit_gpu_placement(&request, &hardware, 0, 100, &policy).unwrap_err();
         assert!(error.to_string().contains("device=first"));
+        hardware.accelerator_devices.push(second.clone());
+        let plan =
+            super::admit_load_placement(&request, &hardware, 0, 100, &policy, false, None).unwrap();
+        assert_eq!(plan.device.as_deref(), Some("second"));
+        hardware.accelerator_devices.push(second);
+        assert!(super::admit_gpu_placement(&request, &hardware, 0, 100, &policy).is_err());
+        hardware.accelerator_devices.pop();
+        for device in &mut hardware.accelerator_devices {
+            device.free_memory_bytes = Some(100);
+        }
+        assert!(super::admit_gpu_placement(&request, &hardware, 0, 100, &policy).is_err());
         let cpu = PlacementRequest {
             policy: PlacementPolicy::CpuOnly,
             ..request

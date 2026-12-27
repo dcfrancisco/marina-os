@@ -209,6 +209,30 @@ regression passed offline, with scoped strict Clippy. The real-artifact
 fixture remained ignored. This is a static estimate and does not close
 native Qwen3 allocation or CAP-042 transfer qualification.
 
+### Independent accelerator pools
+
+Talvik tries each uniquely named, usable device within the selected backend
+in its reported order. It selects a device that independently passes
+admission. When no whole-model candidate fits, the existing automatic
+partial-offload rules may choose a fitting device. The native adapter
+resolves the selected name again within its backend before passing the
+existing one-device list to llama.cpp. Missing or ambiguous names cannot
+reuse the plan. Shared devices use host admission and the operator's
+dedicated VRAM ceiling retains its aggregate meaning.
+
+`/v1/resources` reports per-device capacity, logical resident weights and
+context bounds, and an unattributed dedicated reservation bucket under
+`hardware_adaptation.device_reservations`. Missing or ambiguous placement
+cannot be attributed to a particular device. Physical available bytes
+remain distinct from logical bounds. No memory pools are pooled for a
+single placement.
+
+The cached host ABI exposes a device list and tensor split controls, but
+safe cross-device splitting needs exact `b12060` allocator semantics, explicit
+per-device worst-case buffer bounds, and target results. No split execution
+or physical device topology is claimed here. Admission, placement,
+accounting, pressure and native guard fixtures verify this source slice.
+
 Nineteen focused locked offline checks passed on the Phenom. They cover
 validated and incomplete tensor groups, stale artifact and device evidence,
 VRAM and host limits, explicit overrides, legacy CPU and shared-device

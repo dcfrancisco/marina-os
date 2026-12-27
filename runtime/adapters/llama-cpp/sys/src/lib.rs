@@ -2269,19 +2269,14 @@ mod tests {
 
     #[test]
     fn stale_or_ambiguous_device_evidence_cannot_be_replayed() {
-        assert!(super::admitted_device_matches(
-            ["CUDA0", "CUDA1"].into_iter(),
-            "CUDA0"
-        ));
-        assert!(!super::admitted_device_matches(
-            ["CUDA1", "CUDA0"].into_iter(),
-            "CUDA0"
-        ));
-        assert!(!super::admitted_device_matches(
-            ["CUDA0", "CUDA0"].into_iter(),
-            "CUDA0"
-        ));
-        assert!(!super::admitted_device_matches(std::iter::empty(), "CUDA0"));
+        let select = |names: &[&'static str]| {
+            super::admitted_device_index(names.iter().copied().enumerate(), "CUDA0")
+        };
+        assert_eq!(select(&["CUDA0", "CUDA1"]), Some(0));
+        assert_eq!(select(&["CUDA1", "CUDA0"]), Some(1));
+        assert_eq!(select(&["CUDA0", "CUDA0"]), None);
+        assert_eq!(select(&["CUDA1"]), None);
+        assert_eq!(select(&[]), None);
     }
 
     #[test]
@@ -3610,8 +3605,13 @@ fn known_accelerator_use(backend: NativeBackend, gpu_layers: u32) -> Option<bool
 }
 
 #[cfg(any(native_llama_cpp, test))]
-fn admitted_device_matches<'a>(mut devices: impl Iterator<Item = &'a str>, expected: &str) -> bool {
-    devices.next() == Some(expected) && !devices.any(|device| device == expected)
+fn admitted_device_index<'a>(
+    devices: impl Iterator<Item = (usize, &'a str)>,
+    expected: &str,
+) -> Option<usize> {
+    let mut matches = devices.filter(|(_, device)| *device == expected);
+    let (index, _) = matches.next()?;
+    (!expected.is_empty() && matches.next().is_none()).then_some(index)
 }
 
 /// Internal load diagnostic prefix for a measured dedicated-VRAM shortfall.
@@ -3624,25 +3624,26 @@ fn select_load_device(
     expected: Option<&str>,
     minimum_free_vram: Option<u64>,
 ) -> Result<usize, String> {
-    let matching = || {
-        devices
-            .iter()
-            .filter(|(_, device)| device.backend == backend)
-    };
-    if expected.is_some_and(|expected| {
-        !admitted_device_matches(matching().map(|(_, device)| device.name.as_str()), expected)
-    }) {
-        return Err("admitted GPU changed or is ambiguous; refresh the execution plan".to_owned());
-    }
-    let index = devices
+    let mut matching = devices
         .iter()
-        .position(|(_, device)| device.backend == backend)
+        .enumerate()
+        .filter(|(_, (_, device))| device.backend == backend);
+    let index = if let Some(expected) = expected {
+        admitted_device_index(
+            matching.map(|(index, (_, device))| (index, device.name.as_str())),
+            expected,
+        )
         .ok_or_else(|| {
+            "admitted GPU changed or is ambiguous; refresh the execution plan".to_owned()
+        })?
+    } else {
+        matching.next().map(|(index, _)| index).ok_or_else(|| {
             format!(
                 "requested {} backend is not compiled, initialized, and usable",
                 backend.as_str()
             )
-        })?;
+        })?
+    };
     if let Some(required) = minimum_free_vram {
         let device = &devices[index].1;
         match (device.shared_memory, device.free_memory_bytes) {
