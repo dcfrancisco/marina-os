@@ -232,6 +232,9 @@ reuse is reported separately. Hybrid/recurrent prompt checkpoints are bounded
 and validated against exact token prefixes; unrelated requests and explicit
 reset/cancellation do not inherit unmatched context. Opt-in
 `TALVIK_TRACE_PREFILL=true` logs sizes and progress, not prompt contents.
+The optional `TALVIK_MAX_CHECKPOINT_HOST_BYTES` ceiling bounds serialized
+recurrent state and its token prefixes per context. It can only reduce the
+default 128 MiB limit. Zero disables these checkpoints.
 
 Use `scripts/test-talvik-prompt-cache.py` against an idle loopback daemon for
 Qwen3.5 warm-prefix and timing acceptance. It changes that model's context size

@@ -1175,15 +1175,17 @@
         "WP-0098"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Persistent context and scoped KV estimates exist; dynamic cache policy planned",
+      "implementation_evidence": "Partial. Persistent context and scoped KV estimates exist. Recurrent checkpoint state and its token prefixes share a configurable host payload ceiling. Offline `tests::checkpoint_host_budget_counts_tokens_and_existing_buffers` passed. Broader dynamic cache policy and native qualification remain open.",
       "source_references": [],
       "acceptance_criteria": "Growth, reuse, cleanup, isolation and memory limits under representative sequences",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "tests::checkpoint_host_budget_counts_tokens_and_existing_buffers"
+      ],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Persistent context and scoped KV estimates exist; dynamic cache policy planned",
+      "outstanding_limitations": "Partial. Persistent context and scoped KV estimates exist. Recurrent checkpoint state and its token prefixes share a configurable host payload ceiling. Offline `tests::checkpoint_host_budget_counts_tokens_and_existing_buffers` passed. Broader dynamic cache policy and native qualification remain open.",
       "dependencies": [],
       "approved_change": null
     },

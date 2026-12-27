@@ -180,9 +180,9 @@ impl std::fmt::Debug for PromptCheckpoint {
 
 #[cfg(native_llama_cpp)]
 const PARTIAL_STATE_ONLY: u32 = 1;
-#[cfg(native_llama_cpp)]
+#[cfg(any(native_llama_cpp, test))]
 const MAX_CHECKPOINT_BYTES: usize = 64 * 1_048_576;
-#[cfg(native_llama_cpp)]
+#[cfg(any(native_llama_cpp, test))]
 const MAX_TOTAL_CHECKPOINT_BYTES: usize = 128 * 1_048_576;
 
 #[cfg(native_llama_cpp)]
@@ -626,15 +626,34 @@ fn save_prompt_checkpoint(cached: &mut PersistentContext, tokens: &[i32]) {
     let retained: usize = cached
         .checkpoints
         .iter()
-        .map(|checkpoint| checkpoint.state.len())
-        .sum();
-    if size == 0
-        || size > MAX_CHECKPOINT_BYTES
-        || retained.saturating_add(size) > MAX_TOTAL_CHECKPOINT_BYTES
+        .map(|checkpoint| {
+            checkpoint.state.capacity().saturating_add(
+                checkpoint
+                    .tokens
+                    .capacity()
+                    .saturating_mul(size_of::<i32>()),
+            )
+        })
+        .fold(0, usize::saturating_add);
+    let budget = std::env::var("TALVIK_MAX_CHECKPOINT_HOST_BYTES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(MAX_TOTAL_CHECKPOINT_BYTES);
+    if !checkpoint_fits_budget(size, tokens.len(), retained, budget) {
+        return;
+    }
+    // Checkpoints are optional performance state. An allocation refusal
+    // leaves normal decode and the current context available.
+    let mut state = Vec::new();
+    let mut token_prefix = Vec::new();
+    if cached.checkpoints.try_reserve(1).is_err()
+        || state.try_reserve_exact(size).is_err()
+        || token_prefix.try_reserve_exact(tokens.len()).is_err()
+        || !checkpoint_fits_budget(state.capacity(), token_prefix.capacity(), retained, budget)
     {
         return;
     }
-    let mut state = vec![0; size];
+    state.resize(size, 0);
     let written = unsafe {
         ffi::llama_state_seq_get_data_ext(
             cached.pointer,
@@ -647,14 +666,30 @@ fn save_prompt_checkpoint(cached: &mut PersistentContext, tokens: &[i32]) {
     if written != size {
         return;
     }
+    token_prefix.extend_from_slice(tokens);
     cached.checkpoints.push(PromptCheckpoint {
-        tokens: tokens.to_vec(),
+        tokens: token_prefix,
         state,
     });
     eprintln!(
         "llama.cpp prompt checkpoint tokens={} bytes={size}",
         tokens.len()
     );
+}
+
+#[cfg(any(native_llama_cpp, test))]
+fn checkpoint_fits_budget(
+    state_bytes: usize,
+    token_count: usize,
+    retained: usize,
+    budget: usize,
+) -> bool {
+    (1..=MAX_CHECKPOINT_BYTES).contains(&state_bytes)
+        && token_count
+            .checked_mul(size_of::<i32>())
+            .and_then(|tokens| tokens.checked_add(state_bytes))
+            .and_then(|new| new.checked_add(retained))
+            .is_some_and(|total| total <= budget.min(MAX_TOTAL_CHECKPOINT_BYTES))
 }
 
 #[cfg(any(native_llama_cpp, test))]
@@ -2236,6 +2271,29 @@ impl NativeModel {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
+    #[test]
+    fn checkpoint_host_budget_counts_tokens_and_existing_buffers() {
+        use super::{checkpoint_fits_budget, MAX_CHECKPOINT_BYTES, MAX_TOTAL_CHECKPOINT_BYTES};
+
+        assert!(checkpoint_fits_budget(16, 4, 16, 48));
+        assert!(!checkpoint_fits_budget(16, 4, 16, 47));
+        assert!(!checkpoint_fits_budget(16, 4, 0, 0));
+        assert!(!checkpoint_fits_budget(0, 4, 0, usize::MAX));
+        assert!(!checkpoint_fits_budget(
+            MAX_CHECKPOINT_BYTES + 1,
+            0,
+            0,
+            usize::MAX
+        ));
+        assert!(!checkpoint_fits_budget(
+            MAX_CHECKPOINT_BYTES,
+            1,
+            MAX_TOTAL_CHECKPOINT_BYTES - MAX_CHECKPOINT_BYTES,
+            usize::MAX
+        ));
+        assert!(!checkpoint_fits_budget(1, usize::MAX, 0, usize::MAX));
+    }
+
     #[cfg(native_llama_cpp)]
     #[test]
     fn guarded_load_rejects_stale_or_unknown_dedicated_headroom() {

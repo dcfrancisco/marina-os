@@ -277,6 +277,22 @@ Existing allocations are checked against the actual requirement, so optional
 headroom alone never forces a rebuild. The 6,032-token/2,048-output case now
 starts at 16K and can retain its KV state for the measured 6,332-token follow-up.
 
+### Recurrent checkpoint host budget
+
+The existing native checkpoint path accounts for both retained serialized
+state and its token prefixes before creating a new checkpoint. The
+`TALVIK_MAX_CHECKPOINT_HOST_BYTES` per-context ceiling can reduce the
+128 MiB default, including setting it to zero. The 64 MiB limit on each
+serialized checkpoint still applies. If allocation is refused, the native
+request can continue without the optional checkpoint. This ceiling covers
+checkpoint buffers and does not measure allocator overhead or physical KV.
+Exact-prefix validation, context ownership, and reset/cancellation semantics
+remain in place. No additional contexts or scheduler mode are enabled.
+
+Offline fixtures cover exact budget boundaries, overflow, disabled caching,
+prefix matching and context sizing. Real-model output parity and target
+allocation evidence remain open for this change.
+
 ### Tool action follow-through, 2026-11-01
 
 A real IDE build-only request ended in narration without a terminal invocation.
