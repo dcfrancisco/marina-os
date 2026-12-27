@@ -1,0 +1,1619 @@
+{
+  "schema_version": 1,
+  "authoritative_matrix": "docs/TALVIK-COMPATIBILITY-CAPABILITY-MATRIX.md",
+  "capabilities": [
+    {
+      "id": "CAP-001",
+      "original_requirement": "Native GGUF/llama.cpp loading",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0091"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "`runtime/adapters/llama-cpp`, native loading; implemented",
+      "source_references": [
+        "runtime/adapters/llama-cpp"
+      ],
+      "acceptance_criteria": "Load, generate, unload",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native hosts",
+      "outstanding_limitations": "Native host evidence incomplete outside recorded macOS x86_64",
+      "dependencies": [
+        "Native library/GGUF"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-002",
+      "original_requirement": "Multiple resident models",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0091"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "`MarinaRuntime.loaded`, resident snapshots, LRU recovery; implemented",
+      "source_references": [
+        "MarinaRuntime.loaded"
+      ],
+      "acceptance_criteria": "A→B→A, unload B",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Each native host",
+      "outstanding_limitations": "Simultaneous native residency per platform incomplete",
+      "dependencies": [
+        "CAP-001"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-003",
+      "original_requirement": "FIFO queue and one active generation",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0091"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "`pending_generations`, `active_generation`; queued request-ID cancellation now removes work before dispatch; deterministic recovery test passes",
+      "source_references": [
+        "active_generation",
+        "pending_generations"
+      ],
+      "acceptance_criteria": "FIFO, overflow, cancellation",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native + fixtures",
+      "outstanding_limitations": "Native timing and queue evidence incomplete",
+      "dependencies": [
+        "CAP-002"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-004",
+      "original_requirement": "Admission and bounded LRU eviction",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0093"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "`admit_memory_with_resident`, `eviction_candidate`; deterministic boundary, pinning, eviction and reload tests pass",
+      "source_references": [
+        "admit_memory_with_resident",
+        "eviction_candidate"
+      ],
+      "acceptance_criteria": "Pressure, pinning, recovery",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native + fixtures",
+      "outstanding_limitations": "Native platform measurements remain incomplete",
+      "dependencies": [
+        "CAP-002"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-005",
+      "original_requirement": "Build/runtime identity",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0095"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "`console/build.rs`, `build_info.rs`, CLI, IPC, HTTP; verified",
+      "source_references": [
+        "build_info.rs",
+        "console/build.rs"
+      ],
+      "acceptance_criteria": "CLI/version/status/API",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Verified",
+      "supported_platforms": [],
+      "qualification_scope": "macOS x86_64",
+      "outstanding_limitations": "Native revision is null when unavailable",
+      "dependencies": [
+        "Cargo build"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-006",
+      "original_requirement": "Client/daemon mismatch reporting",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0095"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "IPC status carries both versions and comparison",
+      "source_references": [],
+      "acceptance_criteria": "Mismatched client/daemon",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native daemon",
+      "outstanding_limitations": "Live mismatched daemon test pending",
+      "dependencies": [
+        "CAP-005"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-007",
+      "original_requirement": "OpenAI model discovery",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0092",
+        "WP-0108"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Authenticated `/v1/models`; Python 3.41.0 and JavaScript 7.45.1 SDK discovery passed in the current Windows smoke run; baseline native matrix passed on Linux x86_64, macOS arm64, and Windows x86_64",
+      "source_references": [
+        "/v1/models"
+      ],
+      "acceptance_criteria": "Valid/invalid auth",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; see `TALVIK-OPENAI-COMPATIBILITY.md`",
+      "supported_platforms": [],
+      "qualification_scope": "Local HTTP + IDE",
+      "outstanding_limitations": "Model metadata is incomplete (`created` absent; `GET /v1/models/{model}` absent); current-source cross-platform and macOS Intel qualification remain open",
+      "dependencies": [
+        "Authentication"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-008",
+      "original_requirement": "OpenAI Chat Completions/SSE subset",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0092",
+        "WP-0101",
+        "WP-0108"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "`/v1/chat/completions` supports text, bounded local image input, and bounded JSON/JSON Schema output; `/v1/completions` retains distinct legacy shapes; `/v1/responses` supports text SSE lifecycle and deltas. Python and JavaScript SDKs passed current Windows text probes, including Responses streaming; tool probes were disabled",
+      "source_references": [
+        "/v1/chat/completions",
+        "/v1/completions",
+        "/v1/responses"
+      ],
+      "acceptance_criteria": "Streaming, finish, cancellation, unsupported-option behavior, native vision",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; see `TALVIK-OPENAI-COMPATIBILITY.md` and WP-0101",
+      "supported_platforms": [],
+      "qualification_scope": "Python/JavaScript OpenAI + IDE",
+      "outstanding_limitations": "`n > 1`, usage streaming, logprobs/penalties/logit bias, Responses arrays/tools/continuation/retrieval, audio/video, third-party vision-client workflows, and current-source Linux/macOS qualification remain open",
+      "dependencies": [
+        "CAP-007"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-009",
+      "original_requirement": "OpenAI embeddings subset",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0092",
+        "WP-0108"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Legacy unpooled native decoder path restored in source; prior Linux/macOS/Windows SDK runs returned vectors before the a480958 regression, including a 896-dimensional Windows Qwen probe",
+      "source_references": [],
+      "acceptance_criteria": "Shape, auth, real GGUF batch vectors and explicit rejection of unsupported modes",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Restoration implemented; current native and SDK verification pending",
+      "supported_platforms": [],
+      "qualification_scope": "Native host",
+      "outstanding_limitations": "Text-only, usage reported as zero, dimensions and broader options unsupported; CAP-051 and CAP-052 remain open",
+      "dependencies": [
+        "CAP-001"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-010",
+      "original_requirement": "Tool calls/tool results",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0092"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Template-aware parser validates bounded completed calls before emitting deltas; local tests cover fragmented/multiple calls and failures. Earlier Windows Qwen probes passed tool-choice/result cases; current SDK smoke disabled tool probes",
+      "source_references": [],
+      "acceptance_criteria": "Tool call/result round trip, choice enforcement, and actual IDE agent session",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; see `TALVIK-OPENAI-COMPATIBILITY.md`",
+      "supported_platforms": [],
+      "qualification_scope": "Cline/compatible client",
+      "outstanding_limitations": "Re-run Python/JavaScript tool probes against the current parser; model can omit/truncate calls; no tool execution loop or qualified IDE Agent Mode session",
+      "dependencies": [
+        "CAP-008"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-011",
+      "original_requirement": "Ollama `/api/tags`",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Authenticated route lists registered GGUF models; Ollama Python 0.6.3 and JavaScript 0.6.4 clients passed the baseline native matrix on Linux x86_64, macOS arm64, and Windows x86_64",
+      "source_references": [],
+      "acceptance_criteria": "Schema, auth, real model list",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; baseline Python/JavaScript clients qualified on three targets",
+      "supported_platforms": [],
+      "qualification_scope": "Local HTTP",
+      "outstanding_limitations": "Current-source Ollama SDK run and macOS Intel remain unqualified; local and unavailable-file metadata may be incomplete",
+      "dependencies": [
+        "Auth"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-012",
+      "original_requirement": "Ollama `/api/ps`",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0093",
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Reports actual resident snapshots; baseline Python and JavaScript clients passed on Linux x86_64, macOS arm64, and Windows x86_64",
+      "source_references": [],
+      "acceptance_criteria": "Resident/unload visibility",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; baseline clients qualified on three targets",
+      "supported_platforms": [],
+      "qualification_scope": "Native host",
+      "outstanding_limitations": "`expires_at` and VRAM fields unavailable; current-source client and macOS Intel qualification remain open",
+      "dependencies": [
+        "CAP-002"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-013",
+      "original_requirement": "Ollama `/api/show`",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Registry metadata; required `model_info` is empty when raw metadata is unavailable; baseline Python and JavaScript clients passed on Linux x86_64, macOS arm64, and Windows x86_64",
+      "source_references": [
+        "model_info"
+      ],
+      "acceptance_criteria": "Known/unknown metadata shape",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; baseline clients qualified on three targets",
+      "supported_platforms": [],
+      "qualification_scope": "Local HTTP",
+      "outstanding_limitations": "Modelfile/template/license and raw GGUF metadata unavailable; current-source client and macOS Intel qualification remain open",
+      "dependencies": [
+        "Registry"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-014",
+      "original_requirement": "Ollama `/api/chat`, `/api/generate`",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0101",
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Text/NDJSON generation; bounded local images; `format: \"json\"` and bounded JSON Schema subset; incremental tool-call chunk parser has unit coverage. Paired native image inference passed on Windows",
+      "source_references": [
+        "format: \"json\""
+      ],
+      "acceptance_criteria": "Non-stream, NDJSON, errors, client, native vision",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; baseline text clients qualified on three targets; vision qualified only on Windows",
+      "supported_platforms": [],
+      "qualification_scope": "Local/native",
+      "outstanding_limitations": "Current-source Ollama client and live tool-stream qualification pending; per-request keep-alive, raw/context modes, audio/video, complete tool semantics, third-party vision workflows, and Linux/macOS vision qualification remain open",
+      "dependencies": [
+        "CAP-001"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-015",
+      "original_requirement": "Ollama `/api/embed`, `/api/embeddings`",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Legacy unpooled native decoder path restored in source; prior Linux/macOS/Windows SDK runs returned vectors before the a480958 regression",
+      "source_references": [],
+      "acceptance_criteria": "Ollama batch and legacy vectors from an approved small unpooled decoder fixture; pooled/encoder modes rejected explicitly",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Restoration implemented; current native and SDK verification pending",
+      "supported_platforms": [],
+      "qualification_scope": "Local/native",
+      "outstanding_limitations": "Dimensions, truncation and broader options unsupported; CAP-051 and CAP-052 remain open",
+      "dependencies": [
+        "CAP-001"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-016",
+      "original_requirement": "Keep-alive/idle expiration",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0093"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "Configurable idle-retention eligibility is enforced during bounded recovery; expiry-boundary tests pass",
+      "source_references": [],
+      "acceptance_criteria": "Expiry and pinned protection",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native host",
+      "outstanding_limitations": "No background timer or per-request retention control; native platform evidence remains incomplete",
+      "dependencies": [
+        "CAP-004"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-017",
+      "original_requirement": "Pin/unpin",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0093"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Internal policy protection; public control incomplete",
+      "source_references": [],
+      "acceptance_criteria": "Pin, pressure, unpin",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial",
+      "supported_platforms": [],
+      "qualification_scope": "Native + fixtures",
+      "outstanding_limitations": "CLI/API pin semantics incomplete",
+      "dependencies": [
+        "CAP-004"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-018",
+      "original_requirement": "Model metadata/manifests",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0097",
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Registry has checksum, family, quantization, template/capabilities; partial",
+      "source_references": [],
+      "acceptance_criteria": "Import/inspect/integrity",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial",
+      "supported_platforms": [],
+      "qualification_scope": "Local",
+      "outstanding_limitations": "Registry distribution and complete Modelfile semantics unavailable",
+      "dependencies": [
+        "Registry"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-019",
+      "original_requirement": "Aliases/deduplication",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0097"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "IDs/checksums exist; alias policy incomplete",
+      "source_references": [],
+      "acceptance_criteria": "Same artifact aliases",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Deferred to M2.1",
+      "supported_platforms": [],
+      "qualification_scope": "Local",
+      "outstanding_limitations": "Stable alias and dedupe evidence needed",
+      "dependencies": [
+        "CAP-018"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-020",
+      "original_requirement": "Concurrent inference",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0094"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Serialized one-active baseline intentionally retained",
+      "source_references": [],
+      "acceptance_criteria": "Compare parallel/serialized",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Deferred pending measurements",
+      "supported_platforms": [],
+      "qualification_scope": "Native hosts",
+      "outstanding_limitations": "No native safety/throughput evidence yet",
+      "dependencies": [
+        "Native measurements"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-021",
+      "original_requirement": "Operational diagnostics",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0091"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Snapshots, status, `/api/ps`, structured errors; partial",
+      "source_references": [
+        "/api/ps"
+      ],
+      "acceptance_criteria": "Inspect without prompt content",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Local/native",
+      "outstanding_limitations": "Counters/wait/eviction records need expansion",
+      "dependencies": [
+        "Runtime events"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-022",
+      "original_requirement": "Continue IDE interoperability",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0092"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Additive config, sample workspace, API preflight, request-correlation logs, and Windows OpenAI SDK/API probes implemented; no real IDE session",
+      "source_references": [],
+      "acceptance_criteria": "Stream coding task, prove provider",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Owner host",
+      "outstanding_limitations": "Interactive Continue session remains unverified; latest loopback probe had HTTP auth disabled",
+      "dependencies": [
+        "IDE install/model"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-023",
+      "original_requirement": "Cline tool workflow",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0092"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Procedure prepared; OpenAI API tool-call/result transport tested; no Cline session",
+      "source_references": [],
+      "acceptance_criteria": "Tool/result/cancel",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Blocked",
+      "supported_platforms": [],
+      "qualification_scope": "Owner host",
+      "outstanding_limitations": "Cline not installed; client-side tool execution and actual IDE workflow not tested",
+      "dependencies": [
+        "CAP-010"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-024",
+      "original_requirement": "Codex custom provider",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0092"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Not verified",
+      "source_references": [],
+      "acceptance_criteria": "Documented provider path",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Deferred by client capability",
+      "supported_platforms": [],
+      "qualification_scope": "Owner host",
+      "outstanding_limitations": "Must follow installed client support",
+      "dependencies": [
+        "Client version"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-025",
+      "original_requirement": "GPU-aware scheduling",
+      "related_adrs": [
+        "ADR-0029"
+      ],
+      "work_packages": [
+        "WP-0058",
+        "WP-0106"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "CPU/CUDA/Vulkan/Metal selection, native device enumeration, real `n_gpu_layers` integration, separate host/dedicated-VRAM admission, reserves, and shared-memory handling implemented",
+      "source_references": [
+        "n_gpu_layers"
+      ],
+      "acceptance_criteria": "Deterministic tests prepared; supported-hardware qualification pending",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented; UNVERIFIED",
+      "supported_platforms": [],
+      "qualification_scope": "Windows/Linux GPU, Apple Silicon",
+      "outstanding_limitations": "All hardware execution and tests are pending; actual offloaded layer count is unavailable from the pinned API",
+      "dependencies": [
+        "Variant-specific llama.cpp/ggml build"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-026",
+      "original_requirement": "GPU containers",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0100"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Not implemented",
+      "source_references": [],
+      "acceptance_criteria": "GPU container smoke",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Scheduled M3",
+      "supported_platforms": [],
+      "qualification_scope": "Future",
+      "outstanding_limitations": "Docker CPU is current scope",
+      "dependencies": [
+        "CAP-025"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-027",
+      "original_requirement": "Local image input and Gemma 4/Nemotron support",
+      "related_adrs": [
+        "ADR-0033",
+        "ADR-0034"
+      ],
+      "work_packages": [
+        "WP-0101",
+        "WP-0110"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "Ordered text/image contract and projector pairing implemented; Gemma 4 E4B-it Q4_0 plus Q8_0 projector are the pinned default and bootstrap artifacts; the b12060 native pin adds `gemma4` support for Gemma 4 and Nemotron 3.5 Bolt E4B GGUFs",
+      "source_references": [
+        "gemma4"
+      ],
+      "acceptance_criteria": "Gemma/Nemotron text/image, cancellation, recovery, native platform matrix",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "In progress; prior Windows vision qualification used SmolVLM",
+      "supported_platforms": [],
+      "qualification_scope": "Pending real Gemma/Nemotron run",
+      "outstanding_limitations": "Exact Gemma 4/Nemotron real-model qualification, Linux/macOS native qualification, external vision-client workflows, audio, video, and image generation remain open",
+      "dependencies": [
+        "Capability contract"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-028",
+      "original_requirement": "MarinaOS service integration",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0102"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Explicitly out of scope",
+      "source_references": [],
+      "acceptance_criteria": "Separate adapter design",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Rejected for M2; scheduled later",
+      "supported_platforms": [],
+      "qualification_scope": "Future",
+      "outstanding_limitations": "Future product integration",
+      "dependencies": [
+        "MarinaOS architecture"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-029",
+      "original_requirement": "Additional inference engines",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0103"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Explicitly out of scope",
+      "source_references": [],
+      "acceptance_criteria": "New ADR/backend contract",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Rejected for M2",
+      "supported_platforms": [],
+      "qualification_scope": "Future",
+      "outstanding_limitations": "llama.cpp-only constraint",
+      "dependencies": [
+        "Separate authorization"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-030",
+      "original_requirement": "Bounded prompt batching",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "Physical batch capped at 512 and prompts decoded in chunks; deterministic and native smoke evidence",
+      "source_references": [],
+      "acceptance_criteria": "Prompt over 512 tokens",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "macOS x86_64",
+      "outstanding_limitations": "Uncontended native benchmark remains open",
+      "dependencies": [
+        "Native GGUF"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-031",
+      "original_requirement": "Incremental token decoding",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "One token-piece conversion per sampled token; implemented",
+      "source_references": [],
+      "acceptance_criteria": "Long output remains linear and complete",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native host",
+      "outstanding_limitations": "Native throughput comparison remains open",
+      "dependencies": [
+        "CAP-001"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-032",
+      "original_requirement": "Generation option fidelity",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Completion limit, temperature, top-p, top-k, and seed mapped; request stop/repeat/min-p controls missing",
+      "source_references": [],
+      "acceptance_criteria": "Contract-to-native option tests",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial",
+      "supported_platforms": [],
+      "qualification_scope": "Local + native",
+      "outstanding_limitations": "Silently ignored unsupported controls can surprise clients",
+      "dependencies": [
+        "CAP-008"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-033",
+      "original_requirement": "Persistent context and prompt/KV reuse",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "Persistent per-model native context; exact formatted-token prefix reuse with cache-hit/reused-token metrics",
+      "source_references": [],
+      "acceptance_criteria": "Repeated prefix improves TTFT with isolation",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native hosts",
+      "outstanding_limitations": "Uncontended warm-TTFT improvement and broader conversation-prefix qualification remain open",
+      "dependencies": [
+        "CAP-030"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-034",
+      "original_requirement": "Native failure isolation",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "In-process context ownership; native abort can still terminate host",
+      "source_references": [],
+      "acceptance_criteria": "Inject crash, preserve daemon/model A",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial",
+      "supported_platforms": [],
+      "qualification_scope": "Native hosts",
+      "outstanding_limitations": "Process crash isolation remains unimplemented",
+      "dependencies": [
+        "Worker protocol"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-035",
+      "original_requirement": "Stop and repetition safety",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "EOG, complete embedded terminal markers, request stop sequences, and bounded repeated-piece guard",
+      "source_references": [],
+      "acceptance_criteria": "Stop sequence and repetitive model fixture",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native + fixtures",
+      "outstanding_limitations": "Native repetitive-output fixture and client qualification remain open",
+      "dependencies": [
+        "CAP-032"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-036",
+      "original_requirement": "Phase-specific inference metrics",
+      "related_adrs": [
+        "ADR-0026",
+        "ADR-0029"
+      ],
+      "work_packages": [
+        "WP-0091",
+        "WP-0098",
+        "WP-0106"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Load, prompt evaluation, TTFT, generation, token count, throughput, total latency, backend, and placement fields implemented; actual offloaded layers remain unknown when native API cannot verify",
+      "source_references": [],
+      "acceptance_criteria": "Metrics match measured phases",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented; qualification pending",
+      "supported_platforms": [],
+      "qualification_scope": "Native host",
+      "outstanding_limitations": "Hardware timing validation and queue decomposition remain incomplete",
+      "dependencies": [
+        "CAP-031"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-037",
+      "original_requirement": "Native CPU build optimization",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "implemented",
+      "implementation_evidence": "Current native library works; CPU dispatch and platform optimization are not qualified",
+      "source_references": [],
+      "acceptance_criteria": "Feature/throughput report per host",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented but not qualified",
+      "supported_platforms": [],
+      "qualification_scope": "Native hosts",
+      "outstanding_limitations": "Throughput may leave host capabilities unused",
+      "dependencies": [
+        "Release packaging"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-038",
+      "original_requirement": "Per-model capability reporting",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0097"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Tool support is queried for the selected, loaded model",
+      "source_references": [],
+      "acceptance_criteria": "Alternate capable/incapable models",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Implemented; qualification pending",
+      "supported_platforms": [],
+      "qualification_scope": "Local + native",
+      "outstanding_limitations": "Native mixed-model qualification is still needed; tool support is determined from the selected model's loaded chat template",
+      "dependencies": [
+        "Registry metadata"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-039",
+      "original_requirement": "Ollama `/api/version`",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Returns Talvik package version; Python and JavaScript clients passed on Windows",
+      "source_references": [],
+      "acceptance_criteria": "Schema/client test",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; Python/JavaScript clients qualified on Windows",
+      "supported_platforms": [],
+      "qualification_scope": "Local HTTP",
+      "outstanding_limitations": "No Ollama release version; Linux/macOS qualification pending",
+      "dependencies": [
+        "Build identity"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-040",
+      "original_requirement": "Ollama model lifecycle/distribution",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Internal GGUF import/load/unload only",
+      "source_references": [],
+      "acceptance_criteria": "Integrity, recovery, active use, client tests",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Unsupported",
+      "supported_platforms": [],
+      "qualification_scope": "Local/native",
+      "outstanding_limitations": "Ollama registry, Modelfile, deletion ownership, and blob contracts absent",
+      "dependencies": [
+        "Verified artifact registry"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-041",
+      "original_requirement": "Ollama inference stream/errors",
+      "related_adrs": [
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0109"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "NDJSON for native chat/generate; Python and JavaScript clients passed text/error routes on Windows",
+      "source_references": [],
+      "acceptance_criteria": "Stream fixtures/client tests",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Partial; Python/JavaScript clients qualified on Windows",
+      "supported_platforms": [],
+      "qualification_scope": "Local HTTP",
+      "outstanding_limitations": "Cancellation/error terminal edge cases and Linux/macOS matrix execution pending",
+      "dependencies": [
+        "CAP-014"
+      ],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-042",
+      "original_requirement": "Tiered VRAM, RAM and NVMe management",
+      "related_adrs": [],
+      "work_packages": [
+        "WP-0100"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Managed tier movement remains open.",
+      "source_references": [],
+      "acceptance_criteria": "Observed allocation and transfer across supported memory tiers with bounded pressure and recovery. Source inventory and admission fixtures are intermediate evidence.",
+      "acceptance_subcriteria": {
+        "Managed VRAM/RAM movement": {
+          "status": "Open; load-time static placement exists.",
+          "criteria": "Observe transfer and residency changes, bounded pressure, cancellation and recovery."
+        },
+        "Managed NVMe model and expert streaming": {
+          "status": "Open.",
+          "criteria": "Observe explicit storage-to-memory transfer for model weights and experts, bounded I/O, pressure and recovery."
+        },
+        "Asynchronous transfers": {
+          "status": "Open.",
+          "criteria": "Observe overlap, buffer ownership and cancellation or failure cleanup."
+        },
+        "Storage bandwidth-aware scheduling": {
+          "status": "Open.",
+          "criteria": "Show reproducible scheduling under measured bandwidth contention with bounded recovery."
+        }
+      },
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial implementation. Inventory and admission cover host RAM, accelerator pools and model-store diagnostics. Logical accounting separates resident weights, context and load reservations from observations. Managed tier movement remains open.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-043",
+      "original_requirement": "Dynamic tensor placement",
+      "related_adrs": [],
+      "work_packages": [
+        "WP-0100"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial precursor. Automatic placement can apply bounded static hybrid offload for verified groups in supported GGUF headers. Existing CPU fallback policy applies. Runtime tensor movement remains open.",
+      "source_references": [],
+      "acceptance_criteria": "Observed placement changes with rollback, stable output and truthful metrics",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial precursor. Automatic placement can apply bounded static hybrid offload for verified groups in supported GGUF headers. Existing CPU fallback policy applies. Runtime tensor movement remains open.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-044",
+      "original_requirement": "Expert residency and caching",
+      "related_adrs": [],
+      "work_packages": [
+        "MoE residency and prefetch"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Expert diagnostics exist; managed residency planned pending native MoE qualification",
+      "source_references": [],
+      "acceptance_criteria": "Real MoE fixture with bounded residency, hits, misses and evictions",
+      "acceptance_subcriteria": {
+        "Expert residency": {
+          "status": "Open; header metadata exists for supported layouts.",
+          "criteria": "Demonstrate real MoE expert placement and demand loading under a bounded budget."
+        },
+        "Hot and cold expert classification": {
+          "status": "Open.",
+          "criteria": "Show measured activity, reproducible classification and correct handling of a workload shift."
+        },
+        "Expert cache management": {
+          "status": "Open.",
+          "criteria": "Observe hits, misses, eviction and reclaim with stable model output."
+        }
+      },
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Expert diagnostics exist; managed residency planned pending native MoE qualification",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-045",
+      "original_requirement": "Predictive MoE expert loading",
+      "related_adrs": [],
+      "work_packages": [
+        "MoE residency and prefetch"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Planned",
+      "source_references": [],
+      "acceptance_criteria": "Measured prefetch benefit and overhead against demand-only loading under the same budget",
+      "acceptance_subcriteria": {
+        "Predictive expert prefetch": {
+          "status": "Open.",
+          "criteria": "Measure benefit, wasted reads and resource cost against a demand-only baseline."
+        }
+      },
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Planned",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-046",
+      "original_requirement": "Speculative decoding",
+      "related_adrs": [],
+      "work_packages": [
+        "Speculative decoding"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Planned",
+      "source_references": [],
+      "acceptance_criteria": "Native draft acceptance, bounded cancellation, output checks and decode performance comparison",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Planned",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-047",
+      "original_requirement": "Dynamic KV cache management",
+      "related_adrs": [],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Persistent context and scoped KV estimates exist; dynamic cache policy planned",
+      "source_references": [],
+      "acceptance_criteria": "Growth, reuse, cleanup, isolation and memory limits under representative sequences",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Persistent context and scoped KV estimates exist; dynamic cache policy planned",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-048",
+      "original_requirement": "Continuous batching",
+      "related_adrs": [],
+      "work_packages": [
+        "WP-0094"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Single-active FIFO and prompt batching exist; continuous request batching planned",
+      "source_references": [],
+      "acceptance_criteria": "Independent streams, bounded fairness, cancellation and residency under interleaved decode",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Single-active FIFO and prompt batching exist; continuous request batching planned",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-049",
+      "original_requirement": "Adaptive resource admission",
+      "related_adrs": [],
+      "work_packages": [
+        "WP-0093",
+        "WP-0100"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial implementation. Logical reservations, configured budgets, conservative pool bounds, automatic partial offload and policy-authorized CPU fallback feed existing bounded recovery. Native pressure and target runs remain open.",
+      "source_references": [],
+      "acceptance_criteria": "Reproducible pressure decisions, hard-limit enforcement and conservative handling of unknowns",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial implementation. Logical reservations, configured budgets, conservative pool bounds, automatic partial offload and policy-authorized CPU fallback feed existing bounded recovery. Native pressure and target runs remain open.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-050",
+      "original_requirement": "Distributed workload coordination",
+      "related_adrs": [
+        "ADR-0073"
+      ],
+      "work_packages": [
+        "Distributed coordination"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Planned; ADR-0073 remains proposed",
+      "source_references": [],
+      "acceptance_criteria": "Authorized delegation, loss-of-node recovery, request cancellation and correlated evidence",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Planned; ADR-0073 remains proposed",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-051",
+      "original_requirement": "Model-declared pooled embeddings",
+      "related_adrs": [
+        "ADR-0011",
+        "ADR-0031",
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0108",
+        "WP-0109"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Open; legacy restoration handles unpooled execution",
+      "source_references": [],
+      "acceptance_criteria": "A supported pooling mode returns finite sequence vectors of the expected shape through the native adapter and claimed client routes; unsupported modes fail explicitly",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Open; legacy restoration handles unpooled execution",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-052",
+      "original_requirement": "Encoder-model embeddings",
+      "related_adrs": [
+        "ADR-0011",
+        "ADR-0031",
+        "ADR-0032"
+      ],
+      "work_packages": [
+        "WP-0108",
+        "WP-0109"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Open; legacy restoration uses decoder-only execution",
+      "source_references": [],
+      "acceptance_criteria": "An approved encoder fixture returns finite vectors through its native encode path and claimed client routes, with model-aware admission and explicit unsupported-mode errors",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Open; legacy restoration uses decoder-only execution",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-053",
+      "original_requirement": "Portable hardware and execution-scope discovery",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-RUNTIME-003"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Existing inventory plus Linux CPU vendor/topology, NUMA, kernel, visible cgroup-v2 limits and bounded PCI accelerator/driver evidence.",
+      "source_references": [],
+      "acceptance_criteria": "Fixtures for legacy CPU, unknown fields, constrained environments and driver/device distinction; distinguish unsupported, unavailable and undetected on targets.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Existing inventory plus Linux CPU vendor/topology, NUMA, kernel, visible cgroup-v2 limits and bounded PCI accelerator/driver evidence.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-054",
+      "original_requirement": "Automatic backend selection",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-RUNTIME-003"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Live validated plans bind a registered device; automatic selection can try subsequent eligible GPU backends under pressure. Portable CPU and existing policy-gated CUDA, Vulkan and Metal selection remain available subject to native evidence. Optimized CPU, ROCm, SYCL and NPU readiness remain separate obligations.",
+      "source_references": [],
+      "acceptance_criteria": "A compatible model and backend are qualified together; deterministic admission and allowed fallback under missing or constrained resources.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Live validated plans bind a registered device; automatic selection can try subsequent eligible GPU backends under pressure. Portable CPU and existing policy-gated CUDA, Vulkan and Metal selection remain available subject to native evidence. Optimized CPU, ROCm, SYCL and NPU readiness remain separate obligations.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-055",
+      "original_requirement": "Model-aware automatic configuration",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-RUNTIME-003"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Loading applies validated route, layer limit, worker count and text batch ceiling. Model metadata and host-only context advice remain separate from request settings.",
+      "source_references": [],
+      "acceptance_criteria": "Justified worker, batch, context, layer and residency settings without changing the selected model or reducing requested quality.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Loading applies validated route, layer limit, worker count and text batch ceiling. Model metadata and host-only context advice remain separate from request settings.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-056",
+      "original_requirement": "Versioned machine profiles and invalidation",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-RUNTIME-003"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Daemon startup records stable observations and automatic defaults next to its registry. A changed schema or observations replaces the old diagnostic profile; it is never used as preset or performance evidence.",
+      "source_references": [],
+      "acceptance_criteria": "Profile refresh on relevant changes and rejection of stale model-specific results with independent operator overrides. Exact native identity and qualified model-specific tuning remain open.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Daemon startup records stable observations and automatic defaults next to its registry. A changed schema or observations replaces the old diagnostic profile; it is never used as preset or performance evidence.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-057",
+      "original_requirement": "Safe adaptive execution",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-0100",
+        "WP-RUNTIME-003"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. WP-0100 and `runtime/src/service_pressure.rs` cover bounded observations, pressure hysteresis and request-triggered eviction cooldown through existing admission, pinning and fallback. Offline fixtures `tests::pressure_refresh_and_reclamation_are_bounded` and `tests::pressure_recovery_cools_down_between_requests_and_preserves_resident_models` passed.",
+      "source_references": [
+        "runtime/src/service_pressure.rs"
+      ],
+      "acceptance_criteria": "Measured pressure, contention, performance and thermal adaptation with bounded recovery and active-request protection.",
+      "acceptance_subcriteria": {},
+      "test_references": [
+        "tests::pressure_recovery_cools_down_between_requests_and_preserves_resident_models",
+        "tests::pressure_refresh_and_reclamation_are_bounded"
+      ],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. WP-0100 and `runtime/src/service_pressure.rs` cover bounded observations, pressure hysteresis and request-triggered eviction cooldown through existing admission, pinning and fallback. Offline fixtures `tests::pressure_refresh_and_reclamation_are_bounded` and `tests::pressure_recovery_cools_down_between_requests_and_preserves_resident_models` passed.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-058",
+      "original_requirement": "Predictive resource allocation",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-0100"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Planned. Current allocations use live admission and conservative estimates.",
+      "source_references": [],
+      "acceptance_criteria": "Compare prediction against live-only admission and measure headroom, prediction error, workload disruption and bounded recovery.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Planned. Current allocations use live admission and conservative estimates.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-059",
+      "original_requirement": "Multi-GPU execution and placement",
+      "related_adrs": [
+        "ADR-0029"
+      ],
+      "work_packages": [
+        "WP-0100"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Planned. Current native load admits one selected device.",
+      "source_references": [],
+      "acceptance_criteria": "Observe per-device placement and memory, stable output, contention and bounded recovery on a supported multi-GPU host.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Planned. Current native load admits one selected device.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-060",
+      "original_requirement": "Reproducible performance qualification",
+      "related_adrs": [
+        "ADR-0028"
+      ],
+      "work_packages": [
+        "WP-0105"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Phase metrics exist and earlier results remain scoped to their recorded hosts.",
+      "source_references": [],
+      "acceptance_criteria": "Capture input and artifact identities and observed TTFT, prompt and decode rates, peak RAM and VRAM, placement, KV, concurrency, expert-cache and storage transfer behavior, recovery, output fidelity and energy where measurable.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Phase metrics exist and earlier results remain scoped to their recorded hosts.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-061",
+      "original_requirement": "Standalone cross-platform and offline distribution",
+      "related_adrs": [
+        "ADR-0012",
+        "ADR-0013"
+      ],
+      "work_packages": [
+        "WP-0065",
+        "WP-0111"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Native service, CLI, package and container paths exist; exact candidate qualification is open.",
+      "source_references": [],
+      "acceptance_criteria": "Validate Linux, Windows and macOS independently, preserved offline operation where supported, install, upgrade, rollback, recovery, and artifact identity, integrity and provenance.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Native service, CLI, package and container paths exist; exact candidate qualification is open.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-062",
+      "original_requirement": "Dense and MoE execution and expert activation profiling",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-0100"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Dense historical results and MoE header inspection exist.",
+      "source_references": [],
+      "acceptance_criteria": "Execute compatible dense and real MoE fixtures; observe per-expert activation and stable output without treating artifact metadata as execution evidence.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Dense historical results and MoE header inspection exist.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-063",
+      "original_requirement": "Governed prefix cache sharing",
+      "related_adrs": [
+        "ADR-0026"
+      ],
+      "work_packages": [
+        "WP-0098"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Planned. Existing exact prefix reuse is scoped to the current context ownership model.",
+      "source_references": [],
+      "acceptance_criteria": "Demonstrate correct cache reuse across authorized requests with isolation, cancellation, reset and pressure recovery.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Planned. Existing exact prefix reuse is scoped to the current context ownership model.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-064",
+      "original_requirement": "Model acquisition, integrity and provenance",
+      "related_adrs": [
+        "ADR-0072"
+      ],
+      "work_packages": [
+        "WP-0109",
+        "WP-0111"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Registry metadata and local import exist under CAP-018/040.",
+      "source_references": [],
+      "acceptance_criteria": "Verify a selected artifact end to end through acquisition, its expected identity and integrity checks, registration, load and recovery; preserve failure evidence for mismatches.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Registry metadata and local import exist under CAP-018/040.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-065",
+      "original_requirement": "Governed inference isolation and decision evidence",
+      "related_adrs": [
+        "ADR-0025"
+      ],
+      "work_packages": [
+        "WP-0071",
+        "WP-0094",
+        "WP-0104"
+      ],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. Existing auth, ceilings, reservations, request lifecycle and pressure diagnostics provide scoped controls.",
+      "source_references": [],
+      "acceptance_criteria": "Verify policy enforcement and explainable decisions through API, adapter and lifecycle boundaries, including disallowed requests, cancellation, active-request protection and native fault containment.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Partial. Existing auth, ceilings, reservations, request lifecycle and pressure diagnostics provide scoped controls.",
+      "dependencies": [],
+      "approved_change": null
+    },
+    {
+      "id": "CAP-066",
+      "original_requirement": "Thermal and power observation",
+      "related_adrs": [
+        "ADR-0007"
+      ],
+      "work_packages": [
+        "WP-RUNTIME-003"
+      ],
+      "implementation_status": "planned",
+      "implementation_evidence": "Planned. The hardware service admits unknown telemetry and CAP-057 retains adaptive thermal qualification.",
+      "source_references": [],
+      "acceptance_criteria": "Validate supported sensors on identified hardware, report unavailable or stale readings explicitly, and demonstrate policy-bounded responses without unauthorized reconfiguration.",
+      "acceptance_subcriteria": {},
+      "test_references": [],
+      "qualification_status": "Open; consult the owning work package for scoped evidence",
+      "supported_platforms": [],
+      "qualification_scope": "See owning work package; platform support is not inferred",
+      "outstanding_limitations": "Planned. The hardware service admits unknown telemetry and CAP-057 retains adaptive thermal qualification.",
+      "dependencies": [],
+      "approved_change": null
+    }
+  ]
+}

@@ -94,6 +94,12 @@ qualification remain separate acceptance obligations.
 
 ## Capability-register policy
 
+The cumulative Talvik matrix retains original requirements and acceptance
+criteria even when obligations are deferred. Its JSON projection is generated
+and checked against the prior revision. Changes that weaken an approved
+requirement need explicit approval, recorded alongside the original
+requirement, migration plan and retained regression evidence.
+
 The complete Reference local runner comparison is maintained in
 `docs/TALVIK-COMPATIBILITY-CAPABILITY-MATRIX.md`. Additional compatibility routes are not
 implemented merely for endpoint-count parity: `/api/show`, `/api/chat`,

@@ -31,6 +31,14 @@ Research NUMA, unified memory, device loss, multi-device placement, NPU APIs, th
 
 ## Talvik product requirement
 
+Talvik is the standalone, resource-governed inference runtime for
+heterogeneous machines, including progressively qualified native packages,
+container and edge deployments. MarinaOS is the intelligent governed OS
+environment with independent Linux-first startup. Cloud AI owns intelligent
+provider access, Agent Builder owns agent creation and orchestration, and
+DeliveryOS owns AI-native software delivery. Changes to ownership require
+founder approval.
+
 Talvik automatically discovers the machine it can see, assesses a requested
 model against compatible execution routes, and derives safe settings for
 supported configurations. This extends the accepted hardware service and

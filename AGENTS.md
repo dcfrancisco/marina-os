@@ -93,6 +93,24 @@ qualifying a model, backend, platform, or performance claim.
 
 Use the [Talvik roadmap](docs/TALVIK-COMPATIBILITY-ROADMAP.md) and
 [cumulative capability matrix](docs/TALVIK-COMPATIBILITY-CAPABILITY-MATRIX.md).
+Use the current continuation section in the roadmap before repeating any
+architecture review. Keep the release qualification and advanced development
+tracks independent.
+
+Accepted requirements accumulate. Preserve historical acceptance criteria,
+test coverage, public contracts, and qualification evidence. No request
+implicitly weakens an existing obligation. Removals, replacements, changes
+to product ownership, and weaker requirements need explicit founder approval.
+Keep the original record and link the approval and migration or regression
+evidence. Record deferred work under the original identifier and acceptance
+criteria. Keep source, offline, native, target and release evidence distinct.
+Keep failing acceptance tests available and record the failure with the
+owning work package. Partial implementation and research results do not
+close the original acceptance gate.
+
+The Markdown capability matrix is authoritative. Regenerate its JSON
+projection with `python3 scripts/check-talvik-capabilities.py --write` and
+run the checker against the pre-change baseline using `--against <local-ref>`.
 
 ## Multi-agent protocol
 

@@ -42,6 +42,15 @@ default behavior.
 
 ## Product target
 
+Talvik is a standalone, hardware-adaptive and resource-governed local
+inference runtime. A user can select a compatible model and obtain a safe,
+explainable execution plan. Manual controls remain available within operator
+ceilings and security policy. The same backend-neutral control plane serves
+laptops, workstations, servers, edge systems and compatible containers as
+each environment is qualified. MarinaOS retains its independent Linux
+startup and qualification. Product responsibilities and integration are
+recorded in [ADR-0007](adr/0007-hardware-aware-runtime.md).
+
 Talvik aims for high-fidelity interoperability with the declared local model
 inference surfaces of the OpenAI API and Ollama. Compatibility means that
 clients can rely on the documented endpoint semantics, schemas, streams,
@@ -78,6 +87,46 @@ non-streaming required and function-specific choice probes. One streaming
 Official SDK probes, dependable forced-choice behavior, incremental
 tool-call streaming, broader Responses semantics, and a real VS Code Agent
 session remain open.
+
+## Independent development tracks
+
+**Release qualification.** January 2027 is the intended development
+deployment, subject to target availability and acceptance gates. Talvik's
+standalone gates include exact llama.cpp b12060 provenance, native CPU and GPU
+execution, decoder/pooled/encoder embedding obligations, packaged OpenAI and
+Ollama SDK coverage, the GPU container run, native installation and upgrade,
+rollback and recovery, bounded context growth, request isolation, and native
+crash containment. Preserve the independent MarinaOS M0 offline install,
+boot, and lifecycle gate. The [qualification runbook](reports/TALVIK-QUALIFICATION-RUNBOOK.md),
+[WP-0098](work-packages/WP-0098-talvik-native-inference-performance.md) and
+[WP-0111](work-packages/WP-0111-talvik-working-runner-stabilization.md)
+govern the evidence. Research milestones have their own acceptance criteria.
+
+**Advanced capability development.** Advance in this order while preserving
+parallel work already accepted in Phase 3 and the authoritative matrix.
+
+1. Adaptive runtime resource management (CAP-049/057).
+2. Broader GGUF architecture, weight, and KV placement support (CAP-001/043/047).
+3. Multi-GPU placement (CAP-059).
+4. MoE expert activation, residency, and caching (CAP-044/062).
+5. Managed VRAM, RAM, and NVMe tier movement (CAP-042/043).
+6. NVMe-backed expert streaming with observable transfers and bounded I/O (CAP-042/044).
+7. Predictive expert prefetch and resource allocation (CAP-045/058).
+8. Speculative decoding and continuous batching (CAP-046/048).
+9. Measured hardware-specific optimization (CAP-037/060).
+10. Governed distributed inference (CAP-050).
+
+The [capability matrix](TALVIK-COMPATIBILITY-CAPABILITY-MATRIX.md) retains
+the detailed core inference, lifecycle, hardware and backend targets,
+memory, optimization, governance, distribution, and performance contracts.
+
+| Permanent baseline area | Existing tracking |
+| --- | --- |
+| Core runtime and client interoperability | CAP-001–024, CAP-027, CAP-030–033, CAP-035/038–041, CAP-051/052/064. Keep Rust, the backend-neutral API, CLI and Unix IPC, and structured output in the existing runtime and API contracts. |
+| Hardware adaptation and backend targets | CAP-025/029/037/053–057/059/066, ADR-0007 and WP-RUNTIME-003. CPU, CUDA, ROCm, Vulkan, Intel/SYCL, Metal and unified memory, and NPU paths require separate compatibility and execution evidence. |
+| Memory hierarchy and advanced optimization | CAP-042–050, CAP-058/059/062/063. Source planning, measured allocations, and actual tier transfer remain separately evidenced. |
+| Governance and reliability | CAP-004/017/028/034/049/050/057/065, WP-0071 and WP-0093. Preserve supervisor and standalone boundaries and existing request and resource contract authority. |
+| Distribution and performance | CAP-005/026/036/060/061, WP-0065 and WP-0105. Preserve offline paths and independent native package, container, and benchmark gates. |
 
 ## Build order
 
@@ -172,6 +221,18 @@ Some foundations already exist, including local bearer authentication,
 resource admission, request cancellation, runtime metrics, model residency,
 and recovery logic. Each still needs the contract and platform evidence named
 in its work package before it is advertised as production-ready.
+
+## Continuation record · 2026-12-27
+
+| Item | Continuation evidence |
+| --- | --- |
+| Branch and baseline | `feature/talvik-restoration-memory-hierarchy`, continuing from `1da1650`. Runtime slice `0bef539` and Rust API compatibility slice `b0b5c2c`. Use `git rev-parse HEAD` for the current checkout and `git log -1 -- docs/TALVIK-COMPATIBILITY-ROADMAP.md` for this record's revision. |
+| Source implementation | Request-driven host and dedicated VRAM pressure classification, explicit unknown and stale samples, hysteresis, and cooldown-aware bounded LRU recovery. Placement is reevaluated from fresh evidence on a new authorized load. Active contexts, model and quantization identity, requested context, pins, reservations, existing fallback policy, and retention remain protected. |
+| Offline verification | 29 distinct focused fixture tests, strict scoped Clippy, workspace formatting, and diff checks passed. The preservation checker retained all prior capability rows and eight named subcriteria from `1da1650`. |
+| Native and release status | Exact b12060, native model and embedding modes, packaged SDKs, GPU/container, installation/upgrade/rollback and recovery, isolation/containing native faults, and the independent MarinaOS M0 offline lifecycle remain open. CAP-042 still requires measured allocation and transfer across tiers with bounded pressure and recovery. Generic native allocation failures lack a reliable classification for automatic eviction. |
+| Next implementation slice | Extend bounded GGUF weight-group and KV estimates and their placement fixtures to one additional backend-supported model architecture. Reject unsupported layouts and retain explicit unknowns. Continue release preparation independently when target access permits. |
+| Targets | Phenom development support, Ryzen/RTX GPU workstation, and high-memory Minisforum/Intel are tracked in the [target qualification matrix](reports/TALVIK-QUALIFICATION-RUNBOOK.md#target-qualification-matrix). The [independent M0 reconciliation](reports/MARINAOS-LINUX-FOUNDATION-RECONCILIATION-2026-11-09.md) owns the Linux foundation gaps. |
+| Open decisions | Confirm available target hardware and release-candidate scope against actual evidence. Preserve the open matters in the [founder decision register](MARINAOS-UNRESOLVED-ARCHITECTURE-DECISIONS.md), including ADR-0072 artifact policy and proposed ADR-0073 node coordination, and the package-ownership decision in the M0 reconciliation. Any authorization for live or proactive reconfiguration remains separate. |
 
 ## Acceptance rule
 

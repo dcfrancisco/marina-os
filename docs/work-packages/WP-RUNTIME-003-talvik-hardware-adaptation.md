@@ -79,6 +79,15 @@ packaged SDK checks, CAP-042 tier transfer and recovery, GPU container smoke
 qualification and independent MarinaOS M0 acceptance. Hardware discovery
 does not install software, acquire models or modify system settings.
 
+## Runtime adaptation milestone
+
+CAP-049 and CAP-057 now have offline evidence for on-demand host and dedicated
+VRAM pressure classification, stale handling, hysteresis, and bounded LRU
+recovery using the existing lifecycle and reservation rules. New authorized
+loads reevaluate the plan. Performance and thermal adaptation and measured
+pressure relief are still qualification obligations. The current evidence
+and configuration controls are recorded in [WP-0100](WP-0100-talvik-memory-hierarchy.md#adaptive-runtime-pressure-and-recovery).
+
 ## Executable configuration
 
 Load admission constructs a fresh execution configuration from current host

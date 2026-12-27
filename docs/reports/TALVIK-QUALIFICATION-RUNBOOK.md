@@ -2,6 +2,26 @@
 
 This is a continuation checklist, not a record of completed acceptance. See the [status report](TALVIK-STATUS-2026-11-01.md) for captured results. Recurring tests have been cancelled; run these checks manually and sequentially, with no simultaneous IDE inference or other benchmark.
 
+## Target qualification matrix
+
+The specifications below identify planned environments. Record observed
+hardware, OS, limits, drivers, native library identities, models, and package
+versions before marking any target qualified.
+
+| Environment | Declared configuration | Qualification scope |
+| --- | --- | --- |
+| Archive and development-support host | AMD Phenom II X6 1055T, legacy x86-64, Ubuntu 26.04, 2 TB HDD archive | Bounded offline source checks in disposable build locations. Inference, training, containers, and benchmarks are outside this host's qualification scope. Preserve the archive, mounts, links, Docker, and services. |
+| Primary GPU workstation | Ryzen 7 5700X, 64 GB DDR4, NVIDIA RTX 5060 Ti OC with 16 GB VRAM, 2 TB NVMe, Ubuntu 24.04 intended | Qualify CPU/CUDA execution, automatic partial offload, admission, pressure recovery, and performance. Managed NVMe execution retains its separate transfer gate. Actual availability pending. |
+| High-memory workstation | Minisforum M1 Pro, Intel Core Ultra 9, 128 GB RAM, two 2 TB NVMe drives | Qualify CPU execution, compatible Intel acceleration, shared-memory accounting, and large-model residency. Advanced memory hierarchy remains a separate gate. Actual availability pending. |
+| Future targets | Legacy CPU-only and low-memory laptops, modern x86-64 and ARM64, Apple Silicon, NVIDIA/AMD/Intel accelerators, high-memory workstations, multi-GPU servers, edge and supported container environments | Qualify supported Linux, Windows, and macOS packages and each backend, architecture, driver, and resource-limit combination individually. |
+
+Record source implementation, offline checks, native model runs, target-hardware
+qualification, and release acceptance as separate evidence. For measured
+performance, retain model and workload identities and reproducible procedures
+for first-token time, prompt and decode throughput, peak host and device memory,
+physical placement, KV behavior, concurrency, expert cache and storage
+transfers, pressure recovery, output fidelity, and energy when measurable.
+
 ## 1. Record identities and prepare native dependencies
 
 Record `git rev-parse HEAD`, `git status --short`, `talvik --json version`, running daemon identity, model SHA-256, native source pin, native library hashes and host/device details. The source commit and installed daemon must not be inferred from each other. For the reported Intel installation the API base is `http://127.0.0.1:11435/v1`; `/readyz` is a service check, not inference acceptance.
