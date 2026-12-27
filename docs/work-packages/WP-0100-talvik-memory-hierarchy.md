@@ -193,6 +193,13 @@ transfer across supported tiers with bounded pressure and recovery. Native
 load and target qualification, GPU containers, native embeddings and
 packaged SDKs, exact native revision and MarinaOS M0 remain open.
 
+Nineteen focused locked offline checks passed on the Phenom. They cover
+validated and incomplete tensor groups, stale artifact and device evidence,
+VRAM and host limits, explicit overrides, legacy CPU and shared-device
+fallback, residency, eviction, context reservations and response compatibility.
+Strict scoped Clippy, formatting and diff checks passed. Native inference,
+model transfer and target-hardware performance were not exercised.
+
 ### Dense Qwen3 static placement
 
 Single-file dense `qwen3` headers can use the same bounded layer placement
@@ -233,9 +240,17 @@ per-device worst-case buffer bounds, and target results. No split execution
 or physical device topology is claimed here. Admission, placement,
 accounting, pressure and native guard fixtures verify this source slice.
 
-Nineteen focused locked offline checks passed on the Phenom. They cover
-validated and incomplete tensor groups, stale artifact and device evidence,
-VRAM and host limits, explicit overrides, legacy CPU and shared-device
-fallback, residency, eviction, context reservations and response compatibility.
-Strict scoped Clippy, formatting and diff checks passed. Native inference,
-model transfer and target-hardware performance were not exercised.
+### Gemma 4 expert payload accounting
+
+The existing bounded GGUF storage inspection reports declared expert counts,
+routed block count, routed and shared weight bytes, and a logical per-token
+payload for validated single-file Gemma 4 MoE layouts. The estimate counts
+the declared routed fraction and charges routers, scales, shared experts
+and all other tensors in full. Missing declarations, unknown types,
+inconsistent shapes, incomplete files or ambiguous fused and separate weight
+groups do not establish an active payload. Runtime admission continues to
+charge the full model. No model-router changes, observed expert activation,
+native expert residency, or cache mechanism were introduced.
+
+Fourteen GGUF fixture tests and the daemon storage diagnostic passed offline.
+The real-artifact fixture remained ignored.

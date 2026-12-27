@@ -404,6 +404,89 @@ pub(crate) fn inspect_storage(path: &Path) -> io::Result<crate::models::GgufStor
     validate_storage(&facts, &tensors, header_end, file_len, |_, _| {})
 }
 
+pub(crate) fn inspect_memory(path: &Path) -> io::Result<crate::models::ArtifactMemoryEvidence> {
+    use crate::models::{ArtifactMemoryEvidence, ExpertPayload};
+
+    let (facts, tensors, header_end, file_len) = read_tensor_headers(path)?;
+    let f16_kv_bytes_per_token = estimate_kv(&facts);
+    let mut routed_blocks = HashSet::new();
+    let mut counts = None;
+    if facts.architecture.as_deref() == Some("gemma4") && !facts.split {
+        let experts = classify_experts(&facts, &tensors);
+        if let (Some(count @ 1..), Some(active @ 1..)) =
+            (experts.expert_count, experts.experts_per_token)
+        {
+            counts = Some((count, active));
+            routed_blocks.extend(
+                tensors
+                    .iter()
+                    .filter_map(|tensor| tensor.name.strip_suffix(".ffn_gate_inp.weight")),
+            );
+        }
+    }
+    let mut routed_weight_bytes = 0;
+    let mut shared_weight_bytes = 0;
+    let mut fused = HashSet::new();
+    let mut separate = HashSet::new();
+    let storage = validate_storage(&facts, &tensors, header_end, file_len, |name, size| {
+        if let Some((block, tensor)) = name.rsplit_once(".ffn_") {
+            if routed_blocks.contains(block) {
+                match tensor {
+                    "gate_exps.weight"
+                    | "up_exps.weight"
+                    | "gate_up_exps.weight"
+                    | "down_exps.weight" => {
+                        routed_weight_bytes += size.unwrap_or_default();
+                        match tensor {
+                            "gate_up_exps.weight" => {
+                                fused.insert(block.to_owned());
+                            }
+                            "gate_exps.weight" | "up_exps.weight" => {
+                                separate.insert(block.to_owned());
+                            }
+                            _ => {}
+                        }
+                    }
+                    "gate.weight" | "up.weight" | "down.weight" => {
+                        shared_weight_bytes += size.unwrap_or_default();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    })?;
+    let expert_payload = counts
+        .zip(storage.tensor_bytes)
+        .and_then(|((count, active), total)| {
+            if routed_weight_bytes == 0
+                || routed_weight_bytes % u64::from(count) != 0
+                || !fused.is_disjoint(&separate)
+            {
+                return None;
+            }
+            // Keep router, scale, shared expert and all other tensor bytes charged
+            // in full. The routed fraction describes logical slices per token.
+            let active_routed =
+                (routed_weight_bytes / u64::from(count)).checked_mul(u64::from(active))?;
+            let active_weight_payload_bytes = total
+                .checked_sub(routed_weight_bytes)?
+                .checked_add(active_routed)?;
+            Some(ExpertPayload {
+                expert_count: count,
+                experts_per_token: active,
+                routed_blocks: routed_blocks.len(),
+                routed_weight_bytes,
+                shared_weight_bytes,
+                active_weight_payload_bytes,
+            })
+        });
+    Ok(ArtifactMemoryEvidence {
+        storage,
+        f16_kv_bytes_per_token,
+        expert_payload,
+    })
+}
+
 fn validate_storage(
     facts: &DiscoveryFacts,
     tensors: &[crate::models::GgufTensorInfo],
@@ -575,12 +658,13 @@ fn is_expert_tensor(name: &str) -> bool {
 /// Gemma 4 FFN structure checked against llama.cpp e4b6c8ca6a6e8da70248da30709e897e7cc8615e.
 /// This classifies header evidence only, never serving/backend compatibility.
 pub(crate) fn classify_experts(
-    facts: DiscoveryFacts,
+    facts: &DiscoveryFacts,
     tensors: &[crate::models::GgufTensorInfo],
 ) -> oid_model_runner::ExpertInfo {
     use oid_model_runner::ExpertInfo;
     let declared = facts
         .experts
+        .clone()
         .unwrap_or_else(|| ExpertInfo::from_metadata(None, None));
     if facts.architecture.as_deref() != Some("gemma4") {
         return declared;
@@ -1134,6 +1218,67 @@ mod tests {
         assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
         write_fixture("qwen35", &metadata, tensors, false);
         assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn gemma4_expert_payload_counts_shared_and_routed_weights_without_reducing_admission() {
+        let path =
+            std::env::temp_dir().join(format!("talvik-expert-payload-{}.gguf", std::process::id()));
+        let metadata = [
+            ("gemma4.block_count", 4, 1),
+            ("gemma4.embedding_length", 4, 1),
+            ("gemma4.expert_count", 4, 4),
+            ("gemma4.expert_used_count", 4, 2),
+        ];
+        let tensors: &[(&str, &[u64])] = &[
+            ("blk.0.ffn_gate.weight", &[1, 1]),
+            ("blk.0.ffn_up.weight", &[1, 1]),
+            ("blk.0.ffn_down.weight", &[1, 1]),
+            ("blk.0.ffn_gate_inp.weight", &[1, 4]),
+            ("blk.0.ffn_gate_up_exps.weight", &[1, 2, 4]),
+            ("blk.0.ffn_down_exps.weight", &[1, 1, 4]),
+            ("other.weight", &[1]),
+        ];
+        let fixture = |metadata, tensors: &[(&str, &[u64])]| {
+            let mut bytes = expert_fixture("gemma4", metadata, tensors);
+            let aligned = (bytes.len() + 31) & !31;
+            bytes.resize(aligned + 32 * tensors.len(), 0);
+            bytes
+        };
+        let complete = fixture(&metadata, tensors);
+        std::fs::write(&path, &complete).unwrap();
+        let evidence = super::inspect_memory(&path).unwrap();
+        assert_eq!(evidence.storage.tensor_bytes, Some(80));
+        let expert = evidence.expert_payload.unwrap();
+        assert_eq!(
+            (
+                expert.expert_count,
+                expert.experts_per_token,
+                expert.routed_blocks
+            ),
+            (4, 2, 1)
+        );
+        assert_eq!(expert.shared_weight_bytes, 12);
+        assert_eq!(expert.routed_weight_bytes, 48);
+        assert_eq!(expert.active_weight_payload_bytes, 56);
+        assert!(super::inspect_layer_footprint(&path).unwrap().is_none());
+        for metadata in [&metadata[..3], &metadata[..2]] {
+            std::fs::write(&path, fixture(metadata, tensors)).unwrap();
+            assert!(super::inspect_memory(&path)
+                .unwrap()
+                .expert_payload
+                .is_none());
+        }
+        let mut mixed = tensors.to_vec();
+        mixed.push(("blk.0.ffn_up_exps.weight", &[1, 1, 4]));
+        std::fs::write(&path, fixture(&metadata, &mixed)).unwrap();
+        assert!(super::inspect_memory(&path)
+            .unwrap()
+            .expert_payload
+            .is_none());
+        std::fs::write(&path, &complete[..complete.len() - 32]).unwrap();
+        assert!(super::inspect_memory(&path).is_err());
         std::fs::remove_file(path).unwrap();
     }
 

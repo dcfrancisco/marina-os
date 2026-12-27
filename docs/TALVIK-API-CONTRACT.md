@@ -56,6 +56,12 @@ Pressure classifications refresh at most every 250 ms on demand. Lost readings
 clear reported bytes immediately. Admission continues to use fresh snapshots,
 reservations, and the configured ceilings.
 
+Model `storage_accounting.expert_payload` is populated for validated Gemma 4
+MoE layouts with declared routing counts. `active_weight_payload_bytes`
+estimates logical weight slices for one token across the model and leaves
+the total payload unchanged. The estimate cannot establish fit, physical
+residency, or which experts executed.
+
 On Linux, `model_storage` describes the filesystem of the configured model
 directory, or the primary Talvik model directory when unconfigured. It reports
 filesystem capacity available to the service user. `nvme_detected` is true

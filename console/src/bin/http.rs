@@ -2213,8 +2213,10 @@ fn suitability_json(location: &str, hardware: &oid_runtime::HardwareSnapshot) ->
 }
 
 fn storage_accounting_json(location: &str) -> Value {
-    match oid_runtime::models::inspect_artifact_storage(std::path::Path::new(location)) {
-        Ok(storage) => json!({
+    match oid_runtime::models::inspect_artifact_memory(std::path::Path::new(location)) {
+        Ok(evidence) => {
+            let storage = evidence.storage;
+            json!({
             "status": if storage.tensor_bytes.is_some() { "validated" } else { "unsupported_tensor_type" },
             "tensor_count": storage.tensor_count,
             "total_parameters": storage.elements,
@@ -2224,9 +2226,18 @@ fn storage_accounting_json(location: &str) -> Value {
             "data_offset": storage.data_offset,
             "estimated_resident_weights_bytes": null,
             "estimated_kv_cache_bytes": null,
-            "estimated_f16_kv_bytes_per_token": oid_runtime::models::estimate_artifact_kv_bytes_per_token(std::path::Path::new(location)).ok().flatten(),
+            "estimated_f16_kv_bytes_per_token": evidence.f16_kv_bytes_per_token,
+            "expert_payload": evidence.expert_payload.map(|experts| json!({
+                "expert_count": experts.expert_count,
+                "experts_per_token": experts.experts_per_token,
+                "routed_blocks": experts.routed_blocks,
+                "routed_weight_bytes": experts.routed_weight_bytes,
+                "shared_weight_bytes": experts.shared_weight_bytes,
+                "active_weight_payload_bytes": experts.active_weight_payload_bytes,
+            })),
             "observed_runtime_memory_bytes": null
-        }),
+            })
+        }
         Err(_) => json!({"status": "unavailable"}),
     }
 }
@@ -4883,6 +4894,7 @@ mod tests {
         assert_eq!(fit["status"], "unknown");
         assert!(fit["backend_compatibility"].is_null());
         assert!(result["active_parameters"].is_null());
+        assert!(result["expert_payload"].is_null());
         assert!(result["estimated_resident_weights_bytes"].is_null());
         std::fs::write(&path, b"GGUF").unwrap();
         assert_eq!(

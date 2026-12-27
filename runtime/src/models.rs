@@ -57,6 +57,41 @@ pub fn inspect_artifact_storage(path: &Path) -> std::io::Result<GgufStorageInfo>
     crate::gguf::inspect_storage(path)
 }
 
+/// GGUF memory evidence derived from one bounded header inspection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArtifactMemoryEvidence {
+    /// Full on-disk tensor accounting.
+    pub storage: GgufStorageInfo,
+    /// Estimated F16 KV payload per context token, where supported.
+    pub f16_kv_bytes_per_token: Option<u64>,
+    /// Architecture-specific expert payload accounting, when supported.
+    pub expert_payload: Option<ExpertPayload>,
+}
+
+/// Static expert payloads. These bytes are not runtime residency or admission bounds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpertPayload {
+    /// Declared routed experts per mixture-of-experts block.
+    pub expert_count: u32,
+    /// Declared routed experts selected per token.
+    pub experts_per_token: u32,
+    /// Number of blocks with verified routed and shared expert tensors.
+    pub routed_blocks: usize,
+    /// Payload of all weight tensors containing routed experts.
+    pub routed_weight_bytes: u64,
+    /// Payload of shared FFN weights in routed blocks.
+    pub shared_weight_bytes: u64,
+    /// Payload of the per-token routed slices across blocks plus all other tensors.
+    pub active_weight_payload_bytes: u64,
+}
+
+/// Inspect tensor and known expert payloads without opening a native model.
+/// # Errors
+/// Returns an error for malformed headers, arithmetic, alignment or known extents.
+pub fn inspect_artifact_memory(path: &Path) -> std::io::Result<ArtifactMemoryEvidence> {
+    crate::gguf::inspect_memory(path)
+}
+
 /// Estimate F16 attention KV payload bytes per context token for supported
 /// full-attention architectures. Excludes allocator padding and scratch space.
 ///
@@ -79,7 +114,7 @@ pub fn inspect_artifact_expert_evidence(
     path: &Path,
 ) -> std::io::Result<oid_model_runner::ExpertInfo> {
     let (facts, tensors) = crate::gguf::inspect_tensor_evidence(path)?;
-    Ok(crate::gguf::classify_experts(facts, &tensors))
+    Ok(crate::gguf::classify_experts(&facts, &tensors))
 }
 
 /// Inspect declared expert routing metadata without loading the model.
