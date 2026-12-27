@@ -293,6 +293,14 @@ Offline fixtures cover exact budget boundaries, overflow, disabled caching,
 prefix matching and context sizing. Real-model output parity and target
 allocation evidence remain open for this change.
 
+Original Gemma now contributes an F16 KV estimate to the existing context
+reservation. The pinned `src/models/gemma.cpp` uses full attention and
+declared key and value widths. Talvik requires both widths and consistent
+head metadata, preserving unknown estimates for split artifacts, experts,
+and sliding-window layouts. Gemma 2 and later layouts and native memory
+measurements retain separate gates. This slice does not extend automatic
+layer offload.
+
 ### Text context retry after allocation refusal
 
 If the native allocator refuses the preferred text context, Talvik retries

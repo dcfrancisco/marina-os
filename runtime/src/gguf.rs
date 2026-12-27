@@ -322,7 +322,10 @@ pub(crate) fn kv_bytes_per_token(path: &Path) -> io::Result<Option<u64>> {
 // require their own allocation model and intentionally remain unknown.
 pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
     let arch = facts.architecture.as_deref()?;
-    if !matches!(arch, "qwen2" | "llama" | "qwen3" | "qwen2moe" | "qwen3moe") {
+    if !matches!(
+        arch,
+        "qwen2" | "llama" | "qwen3" | "qwen2moe" | "qwen3moe" | "gemma"
+    ) {
         return None;
     }
     let moe = matches!(arch, "qwen2moe" | "qwen3moe");
@@ -346,7 +349,7 @@ pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
         return None;
     }
     let embedding = facts.embedding_length?;
-    let explicit_widths = matches!(arch, "qwen3" | "qwen3moe");
+    let explicit_widths = matches!(arch, "qwen3" | "qwen3moe" | "gemma");
     if embedding == 0 || (!explicit_widths && embedding % heads != 0) {
         return None;
     }
@@ -357,10 +360,11 @@ pub(crate) fn estimate_kv(facts: &DiscoveryFacts) -> Option<u64> {
         None => Some(embedding / heads),
     };
     let (key, value) = if explicit_widths {
-        // Qwen3 has explicit head widths that may differ from
-        // embedding_length / head_count. Do not borrow widths from Qwen2.
+        // Qwen3 and the original Gemma use explicit widths that can
+        // differ from embedding_length / head_count.
         if facts.attention_layout_override
-            || (arch == "qwen3" && has_non_dense_expert_metadata(facts))
+            || (matches!(arch, "qwen3" | "gemma") && has_non_dense_expert_metadata(facts))
+            || (arch == "gemma" && facts.split)
         {
             return None;
         }
@@ -1200,6 +1204,35 @@ mod tests {
         assert_eq!(super::estimate_kv(&facts), None);
         facts.architecture = Some("gemma4".into());
         assert_eq!(super::estimate_kv(&facts), None);
+    }
+
+    #[test]
+    fn original_gemma_kv_uses_explicit_widths_and_refuses_unknown_layouts() {
+        let path =
+            std::env::temp_dir().join(format!("talvik-gemma-kv-{}.gguf", std::process::id()));
+        let metadata = [
+            ("gemma.block_count", 4, 28),
+            ("gemma.embedding_length", 4, 3072),
+            ("gemma.attention.head_count", 4, 16),
+            ("gemma.attention.head_count_kv", 4, 16),
+            ("gemma.attention.key_length", 4, 256),
+            ("gemma.attention.value_length", 4, 256),
+        ];
+        let evaluate = |arch, metadata: &[(&str, u32, u64)]| {
+            std::fs::write(&path, expert_fixture(arch, metadata, &[])).unwrap();
+            super::kv_bytes_per_token(&path).unwrap()
+        };
+        assert_eq!(evaluate("gemma", &metadata), Some(458_752));
+        assert_eq!(evaluate("gemma", &metadata[..5]), None);
+        assert_eq!(evaluate("gemma2", &metadata), None);
+        let mut alternate = metadata.to_vec();
+        alternate.push(("gemma.attention.sliding_window", 4, 1024));
+        assert_eq!(evaluate("gemma", &alternate), None);
+        alternate[6] = ("split.count", 4, 2);
+        assert_eq!(evaluate("gemma", &alternate), None);
+        alternate[6] = ("gemma.expert_count", 4, 8);
+        assert_eq!(evaluate("gemma", &alternate), None);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
