@@ -2323,6 +2323,14 @@ mod tests {
         devices[0].1.free_memory_bytes = Some(100);
         devices[0].1.shared_memory = Some(true);
         assert!(select(&devices).is_err());
+        let mut admitted = devices[0].1.clone();
+        admitted.shared_memory = Some(false);
+        let mut other = admitted.clone();
+        other.name = "CUDA1".to_owned();
+        other.free_memory_bytes = Some(512);
+        assert_eq!(select(&[(7, other.clone()), (2, admitted.clone())]), Ok(1));
+        admitted.free_memory_bytes = Some(99);
+        assert!(select(&[(7, other), (2, admitted)]).is_err());
     }
 
     #[test]

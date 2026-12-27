@@ -177,13 +177,24 @@ impl Backend for LlamaCppAdapter {
         model: &ModelMetadata,
         plan: &crate::api::ExecutionConfiguration,
     ) -> Result<LoadedModel, RuntimeError> {
+        self.load_model_with_execution_guard(model, plan, None)
+    }
+
+    fn load_model_with_execution_guard(
+        &self,
+        model: &ModelMetadata,
+        plan: &crate::api::ExecutionConfiguration,
+        minimum_free_vram: Option<u64>,
+    ) -> Result<LoadedModel, RuntimeError> {
         self.load_configured(
             model,
             &plan.selected,
             plan.settings,
             plan.device.as_deref(),
-            plan.automatic_offload
-                .map(|estimate| estimate.required_free_vram_bytes),
+            minimum_free_vram.or_else(|| {
+                plan.automatic_offload
+                    .map(|estimate| estimate.required_free_vram_bytes)
+            }),
         )
     }
 

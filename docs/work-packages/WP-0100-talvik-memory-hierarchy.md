@@ -265,6 +265,22 @@ per-device worst-case buffer bounds, and target results. No split execution
 or physical device topology is claimed here. Admission, placement,
 accounting, pressure and native guard fixtures verify this source slice.
 
+### Dedicated headroom revalidation
+
+Full and automatic partial GPU loads now pass the admitted minimum free
+bytes to the existing native guard. It rechecks the selected device by name
+within its backend immediately before loading. Other devices cannot satisfy
+that guard. Shared memory still uses host admission, and an unavailable
+guard does not become a dedicated reservation. CPU fallback and registry
+recovery retain the existing policy. Placement previews report the selected
+device's memory evidence when a route succeeds.
+
+Offline fixtures cover three devices with different headroom, the boundary
+including context and reserves where policy calls for them, shared pools,
+and a native fixture where another device cannot rescue a stale selected
+device. Layer and tensor splitting remain pending exact native allocation
+semantics and multi-GPU qualification.
+
 ### Gemma 4 expert payload accounting
 
 The existing bounded GGUF storage inspection reports declared expert counts,

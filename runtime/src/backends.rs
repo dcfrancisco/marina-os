@@ -183,6 +183,23 @@ pub trait Backend: Send + Sync {
     ) -> Result<LoadedModel, RuntimeError> {
         self.load_model_with_placement(model, &plan.selected)
     }
+    /// Load with an optional dedicated-device headroom check at the native boundary.
+    ///
+    /// # Errors
+    /// Returns an error if the backend cannot apply a requested guard or load the model.
+    fn load_model_with_execution_guard(
+        &self,
+        model: &ModelMetadata,
+        plan: &crate::api::ExecutionConfiguration,
+        minimum_free_vram: Option<u64>,
+    ) -> Result<LoadedModel, RuntimeError> {
+        if minimum_free_vram.is_some() {
+            return Err(RuntimeError::NotImplemented(
+                "native device headroom revalidation",
+            ));
+        }
+        self.load_model_with_execution(model, plan)
+    }
     /// Unload a model by runtime model identifier.
     ///
     /// # Errors
@@ -482,6 +499,15 @@ impl BackendManager {
         model: &ModelMetadata,
         plan: &crate::api::ExecutionConfiguration,
     ) -> Result<LoadedModel, RuntimeError> {
+        self.load_model_with_execution_guard(model, plan, None)
+    }
+
+    pub(crate) fn load_model_with_execution_guard(
+        &self,
+        model: &ModelMetadata,
+        plan: &crate::api::ExecutionConfiguration,
+        minimum_free_vram: Option<u64>,
+    ) -> Result<LoadedModel, RuntimeError> {
         let state = self.lock_state()?;
         let id = state
             .active
@@ -491,7 +517,7 @@ impl BackendManager {
             .backends
             .get(id)
             .ok_or_else(|| RuntimeError::BackendNotFound(id.to_owned()))?
-            .load_model_with_execution(model, plan)
+            .load_model_with_execution_guard(model, plan, minimum_free_vram)
     }
 
     fn load_model_inner(
