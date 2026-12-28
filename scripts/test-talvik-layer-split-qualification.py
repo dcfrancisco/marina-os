@@ -97,6 +97,42 @@ class ProbeEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             PROBE["parse_moe_plan"]({**spec, "backend": "metal"})
 
+    def test_binds_cache_sizing_to_library_model_device_and_exact_configuration(self):
+        plan = PROBE["parse_moe_plan"]({
+            "backend": "cuda", "device": "CUDA0", "context_tokens": 4096, "physical_batch_tokens": 128,
+            "cache_bytes": 12, "host_budget_bytes": 150, "gpu_budget_bytes": 108, "device_safety_reserve_bytes": 16,
+        })
+        baseline = PROBE["parse_probe"](MEASURED)
+        baseline["devices"].pop()
+        cached = copy.deepcopy(baseline)
+        cached["devices"][0]["context_bytes"] += 12
+        receipt = {"source_revision": "pinned", "library_sha256": {"libllama.so": "candidate"}}
+        report = {
+            "mode": "native_no_alloc_moe_cache_sizing", "execution_enabled": False,
+            "native_build_evidence": receipt, "source_revision": "pinned",
+            "model_sha256": "model", "backend": "cuda", "host_expert_override": True,
+            "context_tokens": 4096, "physical_batch_tokens": 128,
+            "device_safety_reserve_bytes": 16, "planned_devices": [plan[3]], "budgets": plan[4],
+            "findings": [], "device_context_delta_bytes": 12, "baseline": baseline, "sizing": cached,
+        }
+        verify = PROBE["verify_moe_sizing"]
+        identity = "0000:01:00.0"
+        verify(report, receipt, "model", plan, identity)
+        for field, value in (
+            ("mode", "native_no_alloc_sizing"), ("execution_enabled", True),
+            ("native_build_evidence", {**receipt, "library_sha256": {"libllama.so": "other"}}),
+            ("model_sha256", "other"), ("physical_batch_tokens", 64),
+            ("budgets", {**plan[4], "host": 149}), ("findings", ["failed sizing"]),
+            ("device_context_delta_bytes", 11),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify({**report, field: value}, receipt, "model", plan, identity)
+        with self.assertRaisesRegex(ValueError, "physical device"):
+            verify(report, receipt, "model", plan, "0000:02:00.0")
+        cached["host"]["compute_bytes"] = -1
+        with self.assertRaises(ValueError):
+            verify(report, receipt, "model", plan, identity)
+
 
 if __name__ == "__main__":
     unittest.main()

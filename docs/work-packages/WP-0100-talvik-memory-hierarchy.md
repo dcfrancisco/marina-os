@@ -66,6 +66,14 @@ is qualification preparation for the real native cache. It does not enable
 Talvik's production cache, run inference, observe hits or transfers, or
 implement NVMe residency.
 
+The saved paired evidence carries the native library receipt, model digest,
+physical device identity, context/batch, and operator budgets. The qualification
+helper checks these against candidate artifacts and the requested cache plan
+without invoking native sizing again. A candidate with mismatched identity,
+configuration, or failed sizing cannot reuse the evidence. A guarded production
+activation still needs current resource reservations, actual cache behavior,
+cancellation, lifecycle invalidation and failure recovery on a target.
+
 Before enabling new native execution modes, compare the pinned C
 `llama_model_params`, `llama_context_params` and batch declarations with
 the Rust layouts field by field. For splits, verify device ordering, split

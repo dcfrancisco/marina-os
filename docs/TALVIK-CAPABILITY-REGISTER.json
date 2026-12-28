@@ -1110,7 +1110,7 @@
         "MoE residency and prefetch"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Expert diagnostics exist. `scripts/qualify-talvik-layer-split.py` provides paired no-allocation sizing for the pinned experimental cache with host-resident routed experts and independent device and host budgets. Offline `scripts/test-talvik-layer-split-qualification.py` passed. Runtime enablement, actual residency, cache behavior and transfer telemetry remain open.",
+      "implementation_evidence": "Expert diagnostics exist. `scripts/qualify-talvik-layer-split.py` provides paired no-allocation sizing for the pinned experimental cache with host-resident routed experts and independent device and host budgets. Saved sizing can be checked against candidate library digests, model, physical device and exact budgets without loading the backend. Offline `scripts/test-talvik-layer-split-qualification.py` passed. Runtime enablement, actual residency, cache behavior and transfer telemetry remain open.",
       "source_references": [
         "scripts/qualify-talvik-layer-split.py"
       ],
@@ -1135,7 +1135,7 @@
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Expert diagnostics exist. `scripts/qualify-talvik-layer-split.py` provides paired no-allocation sizing for the pinned experimental cache with host-resident routed experts and independent device and host budgets. Offline `scripts/test-talvik-layer-split-qualification.py` passed. Runtime enablement, actual residency, cache behavior and transfer telemetry remain open.",
+      "outstanding_limitations": "Expert diagnostics exist. `scripts/qualify-talvik-layer-split.py` provides paired no-allocation sizing for the pinned experimental cache with host-resident routed experts and independent device and host budgets. Saved sizing can be checked against candidate library digests, model, physical device and exact budgets without loading the backend. Offline `scripts/test-talvik-layer-split-qualification.py` passed. Runtime enablement, actual residency, cache behavior and transfer telemetry remain open.",
       "dependencies": [],
       "approved_change": null
     },

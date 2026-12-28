@@ -143,6 +143,14 @@ def compare_cache(baseline, cached, context, batch, device, budgets):
         if sizing["context"] != expected_context or [row["name"] for row in sizing["devices"]] != [device["name"]]:
             raise ValueError(f"{label}: unexpected native device, context or batch")
         row = sizing["devices"][0]
+        for key in ("model_bytes", "context_bytes", "compute_bytes"):
+            number(row[key], key)
+            number(sizing["host"][key], key)
+            number(sizing["unattributed"][key], key)
+        for key in ("available_bytes", "total_bytes"):
+            number(row[key], key)
+        if any(set(sizing[pool]) != {"model_bytes", "context_bytes", "compute_bytes"} for pool in ("host", "unattributed")):
+            raise ValueError(f"{label}: unexpected host or unattributed buffer counters")
         if any(sizing["unattributed"].values()):
             findings.append(f"{label}: unassigned native buffers")
         if sum(sizing["host"].values()) > budgets["host"]:
@@ -161,7 +169,37 @@ def compare_cache(baseline, cached, context, batch, device, budgets):
     return delta, findings
 
 
+def verify_moe_sizing(report, receipt, model_sha256, plan, identity):
+    backend, context, batch, device, budgets = plan
+    expected = {
+        "mode": "native_no_alloc_moe_cache_sizing",
+        "native_build_evidence": receipt,
+        "source_revision": receipt["source_revision"],
+        "model_sha256": model_sha256,
+        "backend": backend,
+        "host_expert_override": True,
+        "context_tokens": context,
+        "physical_batch_tokens": batch,
+        "device_safety_reserve_bytes": budgets["reserve"],
+        "planned_devices": [device],
+        "budgets": budgets,
+        "findings": [],
+    }
+    if report.get("execution_enabled") is not False:
+        raise ValueError("expected a sizing-only report")
+    for field, value in expected.items():
+        if report.get(field) != value:
+            raise ValueError(f"MoE sizing evidence differs in {field}")
+    delta, findings = compare_cache(report["baseline"], report["sizing"], context, batch, device, budgets)
+    if findings or delta != number(report.get("device_context_delta_bytes"), "cache context delta", 1):
+        raise ValueError("MoE sizing evidence does not establish bounded cache sizing")
+    if not identity or report["sizing"]["devices"][0]["identity"] != identity:
+        raise ValueError("MoE sizing evidence belongs to a different physical device")
+
+
 def qualify(args):
+    if args.verify_moe_sizing is not None and (args.moe_plan is None or not args.device_identity):
+        raise ValueError("--verify-moe-sizing requires --moe-plan and --device-identity")
     source = args.source.resolve(strict=True)
     libraries = args.libraries.resolve(strict=True)
     receipt = json.loads(args.expect.read_text(encoding="utf-8"))
@@ -180,7 +218,18 @@ def qualify(args):
         raise ValueError("model bytes differ from the supplied digest")
     moe = args.moe_plan is not None
     if moe:
-        backend, context, batch, device, budgets = parse_moe_plan(json.loads(args.moe_plan.read_text(encoding="utf-8")))
+        moe_plan = parse_moe_plan(json.loads(args.moe_plan.read_text(encoding="utf-8")))
+        backend, context, batch, device, budgets = moe_plan
+        if args.verify_moe_sizing is not None:
+            report = json.loads(args.verify_moe_sizing.read_text(encoding="utf-8"))
+            verify_moe_sizing(report, candidate, args.model_sha256, moe_plan, args.device_identity)
+            print(json.dumps({
+                "mode": "moe_sizing_evidence_verified", "execution_enabled": False,
+                "physical_device_identity": args.device_identity,
+                "model_sha256": args.model_sha256,
+                "source_revision": candidate["source_revision"],
+            }, indent=2))
+            return False
         layers, reserve, devices = 1, budgets["reserve"], [device]
     else:
         backend, context, batch, layers, reserve, devices = parse_plan(json.loads(args.plan.read_text(encoding="utf-8")))
@@ -223,6 +272,7 @@ def qualify(args):
     if moe:
         report.update(
             mode="native_no_alloc_moe_cache_sizing", host_expert_override=True,
+            native_build_evidence=candidate, context_tokens=context, physical_batch_tokens=batch,
             budgets=budgets, baseline=baseline, device_context_delta_bytes=delta,
         )
     print(json.dumps(report, indent=2))
@@ -236,6 +286,8 @@ def main():
     plan = parser.add_mutually_exclusive_group(required=True)
     plan.add_argument("--plan", type=Path, help="saved dense Qwen3 layer split preview")
     plan.add_argument("--moe-plan", type=Path, help="operator budgets for the pinned MoE cache probe")
+    parser.add_argument("--verify-moe-sizing", type=Path, help="verify prior sizing evidence without invoking the native probe")
+    parser.add_argument("--device-identity", help="independently observed current physical device identity")
     parser.add_argument("--model-sha256", required=True)
     parser.add_argument("--cxx", default="c++")
     try:

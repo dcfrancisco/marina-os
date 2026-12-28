@@ -108,6 +108,15 @@ buffer sizes. Device context delta is a cache allocation estimate. Cache
 hits, accuracy, transfer observations, cancellation, and predictive loading
 still require separate target evidence.
 
+The paired report binds sizing to the verified build receipt, model digest,
+physical device identity, context, batch and cache budgets. Before using it
+for a target execution experiment, repeat the same command with
+`--verify-moe-sizing /path/to/paired-sizing.json --device-identity "$DEVICE_ID"`.
+Obtain `DEVICE_ID` independently for the current physical device. This check
+compares the saved report with candidate artifacts and configuration without
+loading llama.cpp. Capture current headroom and revalidate reservations
+before any allocation. A successful evidence check leaves execution disabled.
+
 Use the platform setup helper to build the pinned llama.cpp and chat-template libraries. For an existing pinned checkout, the extra renderer can be built with:
 
 ```sh
