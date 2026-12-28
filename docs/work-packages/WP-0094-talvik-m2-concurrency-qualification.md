@@ -26,3 +26,11 @@ WP-0058, WP-0091, WP-0093; ADR-0007, ADR-0011, ADR-0025.
 ## Status
 
 Deferred pending measurements; one active generation remains the M2 baseline.
+
+The serialized path now promotes pending requests in FIFO order under the
+existing admission gate. Promotion retains the same stream and cancellation
+token. Direct starts and queued starts share the same active reservation
+path. Synthetic tests cover an idle handoff, simultaneous arrivals, queue
+capacity, expiry, and cancellation of a waiter while another request owns the
+active slot. Parallel worker context ownership, bounded token buffering,
+and comparative native measurements remain open.

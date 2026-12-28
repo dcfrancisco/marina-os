@@ -502,15 +502,20 @@
         "WP-0094"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Serialized one-active baseline intentionally retained",
-      "source_references": [],
+      "implementation_evidence": "Partial. Serialized one-active generation in `runtime/src/service.rs` now promotes waiters FIFO and retains their original stream and cancellation ownership. Offline `service::tests::simultaneous_generation_requests_queue_without_rejection_or_lost_wakeup` and `service::tests::queue_capacity_and_admission_deadline_are_bounded` passed.",
+      "source_references": [
+        "runtime/src/service.rs"
+      ],
       "acceptance_criteria": "Compare parallel/serialized",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "service::tests::queue_capacity_and_admission_deadline_are_bounded",
+        "service::tests::simultaneous_generation_requests_queue_without_rejection_or_lost_wakeup"
+      ],
       "qualification_status": "Deferred pending measurements",
       "supported_platforms": [],
       "qualification_scope": "Native hosts",
-      "outstanding_limitations": "No native safety/throughput evidence yet",
+      "outstanding_limitations": "Parallel contexts and native safety/throughput evidence open",
       "dependencies": [
         "Native measurements"
       ],
