@@ -58,6 +58,17 @@ class NativeEvidenceTest(unittest.TestCase):
         (self.libraries / "llama.dll").write_bytes(b"another library")
         self.assertIn("differ", self.evidence("--expect", manifest).stderr)
 
+    def test_optional_speculative_build_library_is_bound_to_receipt(self):
+        library = self.libraries / "libllama-common.so.0"
+        library.write_bytes(b"staged speculative library")
+        captured = self.evidence()
+        self.assertEqual(captured.returncode, 0, captured.stderr)
+        self.assertIn(library.name, json.loads(captured.stdout)["library_sha256"])
+        manifest = self.root / "common-evidence.json"
+        manifest.write_text(captured.stdout, encoding="utf-8")
+        library.write_bytes(b"different speculative library")
+        self.assertIn("differ", self.evidence("--expect", manifest).stderr)
+
     def test_rejects_dirty_and_wrong_revision(self):
         (self.source / "tracked").write_text("modified", encoding="utf-8")
         self.assertIn("checkout has changes", self.evidence().stderr)

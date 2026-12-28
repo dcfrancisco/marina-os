@@ -1171,16 +1171,18 @@
       "work_packages": [
         "Speculative decoding"
       ],
-      "implementation_status": "planned",
-      "implementation_evidence": "Planned",
-      "source_references": [],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. `runtime/adapters/llama-cpp/sys/native/qualification-speculative.cpp` uses pinned upstream vocabulary compatibility for an independent draft and validates both declared decoder context limits. Header syntax and optional library receipt tests passed offline. Live probe, paired reservations, draft execution, fallback, cancellation and telemetry remain open.",
+      "source_references": [
+        "runtime/adapters/llama-cpp/sys/native/qualification-speculative.cpp"
+      ],
       "acceptance_criteria": "Native draft acceptance, bounded cancellation, output checks and decode performance comparison",
       "acceptance_subcriteria": {},
       "test_references": [],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Planned",
+      "outstanding_limitations": "Partial. `runtime/adapters/llama-cpp/sys/native/qualification-speculative.cpp` uses pinned upstream vocabulary compatibility for an independent draft and validates both declared decoder context limits. Header syntax and optional library receipt tests passed offline. Live probe, paired reservations, draft execution, fallback, cancellation and telemetry remain open.",
       "dependencies": [],
       "approved_change": null
     },

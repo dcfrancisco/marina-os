@@ -9,8 +9,8 @@ import subprocess
 from pathlib import Path
 
 PIN = "b12060"
-UNIX_LIBRARY = re.compile(r"lib(llama|mtmd|ggml(?:-[\w-]+)?|oid-chat-template)(?:\.so(?:\.[\d.]+)?|(?:\.[\d.]+)?\.dylib)")
-WINDOWS_LIBRARY = re.compile(r"(llama|mtmd|ggml(?:-[\w-]+)?|oid-chat-template)\.dll", re.I)
+UNIX_LIBRARY = re.compile(r"lib(llama(?:-common)?|mtmd|ggml(?:-[\w-]+)?|oid-chat-template)(?:\.so(?:\.[\d.]+)?|(?:\.[\d.]+)?\.dylib)")
+WINDOWS_LIBRARY = re.compile(r"(llama(?:-common)?|mtmd|ggml(?:-[\w-]+)?|oid-chat-template)\.dll", re.I)
 CORE = {"llama", "ggml", "ggml-base"}
 
 

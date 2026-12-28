@@ -137,6 +137,28 @@ compares the saved report with candidate artifacts and configuration without
 loading llama.cpp. Capture current headroom and revalidate reservations
 before any allocation. A successful evidence check leaves execution disabled.
 
+On an authorized Linux target, use a separate trusted b12060 staging build
+with shared libraries and `LLAMA_BUILD_COMMON=ON` for the independent-draft
+vocabulary probe. Record a native build receipt including `libllama-common`
+and verify the staged libraries against it. Record the SHA-256 of the exact
+target and draft artifacts. The regular release still builds with
+`LLAMA_BUILD_COMMON=OFF`.
+
+```sh
+c++ -std=c++17 -I"$LLAMA_SOURCE/include" -I"$LLAMA_SOURCE/ggml/include" \
+  -I"$LLAMA_SOURCE/common" runtime/adapters/llama-cpp/sys/native/qualification-speculative.cpp \
+  -L"$STAGING_LIB" -lllama-common -lllama -lggml -lggml-base -o "$WORK/qualification-speculative"
+LD_LIBRARY_PATH="$STAGING_LIB" timeout --kill-after=2s 120s "$WORK/qualification-speculative" \
+  "$STAGING_LIB" "$TARGET_GGUF" "$DRAFT_GGUF" "$CONTEXT_TOKENS"
+```
+
+The probe uses the upstream tokenizer compatibility check and validates
+both decoder context limits. Exit 2 means the pair was rejected. It loads
+vocabularies only. Record one compatible and one incompatible pair. A pass
+does not reserve weights or KV or exercise speculative decoding. Target/draft
+buffers and contexts, cancellation, ordinary-generation fallback, draft
+acceptance telemetry and output equivalence remain CAP-046 obligations.
+
 Use the platform setup helper to build the pinned llama.cpp and chat-template libraries. For an existing pinned checkout, the extra renderer can be built with:
 
 ```sh
