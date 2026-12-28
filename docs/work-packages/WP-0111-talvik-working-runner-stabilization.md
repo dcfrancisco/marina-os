@@ -81,6 +81,12 @@ execution and packaged SDK qualification remain open for the restored path.
 Mode-specific pooling and encoder execution remain separately tracked in
 CAP-051 and CAP-052 under WP-0108/WP-0109.
 
+The later CPU embedding slice adds source routes for model-declared mean,
+CLS and last-token pooling and explicit encoder-only execution. Keep the
+historical unpooled fixture and the unsupported-mode rejection cases.
+Use the qualification runbook's additional mode fixtures and run the
+packaged clients for each advertised mode before accepting this expansion.
+
 ## RC promotion gates
 
 Do not tag or advertise an RC until the local gates above are recorded against
@@ -102,6 +108,10 @@ one clean build and the following release work is qualified:
 
 Cross-platform or GPU claims must not be inferred from a local CPU pass. This
 work package is a release gate, not a claim of parity with every other runner.
+Record January 2027 acceptance per package and deployment profile. CPU and
+single-accelerator release candidates have independent acceptance from
+multi-GPU experiments. Retain the original WP-0100 GPU container obligation,
+CAP-042 memory-transfer evidence, and the independent MarinaOS M0 gate.
 
 ## Local qualification, 2026-10-31
 

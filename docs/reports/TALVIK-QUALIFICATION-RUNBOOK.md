@@ -30,6 +30,26 @@ output parity under a default, reduced, and zero checkpoint budget. Keep
 multi-GPU split and CAP-042 transfer acceptance open until their own measured
 tests pass. Prior fixture results only cover source behavior.
 
+## January 2027 candidate profiles
+
+Use the same package and native library identity throughout each candidate run.
+Both profiles require installation, upgrade and recovery evidence, native
+execution, decoder/pooled/encoder embedding evidence for the advertised modes,
+packaged OpenAI and Ollama clients, context growth and isolation, and native
+worker crash containment. Qualify each accelerator, OS and package separately.
+
+| Deployment profile | Additional evidence |
+| --- | --- |
+| Standalone CPU | On an authorized target, record portable CPU startup, model execution, admission and recovery. On a supported legacy CPU, record the actual instruction set and native package compatibility. |
+| Standalone single accelerator | On the Ryzen/RTX target, record CUDA loading, dedicated VRAM limits, automatic partial offload, allocation, recovery and CPU fallback. On the Minisforum, qualify CPU first and any compatible Intel accelerator separately, with shared-memory accounting. |
+| GPU container | Preserve the original WP-0100 GPU container qualification obligation. Record image, device exposure, limit enforcement, native library identity and actual GPU execution. |
+| Multiple GPUs and managed memory tiers | Qualify independently. Neither profile gates a CPU or single-accelerator deployment. Keep CAP-042's observed allocation, tier transfers, bounded pressure and recovery criteria intact. |
+
+MarinaOS M0 remains a separate offline installation, boot and lifecycle
+acceptance track. Record failed and deferred gates against the exact profile
+and artifact. January 2027 remains conditional on hardware availability
+and successful acceptance.
+
 ## 1. Record identities and prepare native dependencies
 
 Record `git rev-parse HEAD`, `git status --short`, `talvik --json version`, running daemon identity, model SHA-256, native source pin, native library hashes and host/device details. The source commit and installed daemon must not be inferred from each other. For the reported Intel installation the API base is `http://127.0.0.1:11435/v1`; `/readyz` is a service check, not inference acceptance.

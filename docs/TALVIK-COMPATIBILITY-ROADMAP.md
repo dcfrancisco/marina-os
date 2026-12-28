@@ -222,7 +222,52 @@ resource admission, request cancellation, runtime metrics, model residency,
 and recovery logic. Each still needs the contract and platform evidence named
 in its work package before it is advertised as production-ready.
 
-## Current continuation · Target sizing and native cache preparation
+## Current continuation · Native reliability and embedding expansion
+
+Continued `feature/talvik-restoration-memory-hierarchy` from `9946f39`.
+The verified upstream source remains llama.cpp b12060,
+`e4b6c8ca6a6e8da70248da30709e897e7cc8615e`. This slice used the
+existing source evidence. Archive-host library provenance and target
+execution remain open.
+
+| Commit | Implemented and checked offline |
+| --- | --- |
+| `93c6c8f` | Rust worker unwind fails the owning request, releases admission and attempts a single reset. The synthetic fault fixture recovers and accepts a new request. Direct native execution is preserved. |
+| `fcba91c` | CPU routes handle declared mean, CLS and last-token pooling, including the encoder-only native encode path. The unpooled decoder route remains. The service checks token demand and reserves transient host memory. Two offline embedding fixtures pass. Two real-model fixtures remain target-only. |
+| `ba18340` | FIFO handoff uses the original cancellation token and stream and retains one active request. All 35 focused runtime service tests pass, including queue saturation, deadlines, admission recovery and pinning protections. |
+| `18e722c` | Saved MoE sizing binds to candidate libraries, model, device, context, batch and budgets. Five synthetic sizing fixtures and three library receipt fixtures pass. Production cache activation remains gated. |
+
+Scoped strict Clippy, formatting, and the preservation check against all
+66 capabilities passed. No model execution, benchmarks or full workspace
+builds ran on the archive host.
+
+**Next executable source task.** Extend the existing native adapter with an
+opt-in supervised child under ADR-0026 and WP-0098. Start with a synthetic
+child over a private framed channel. Verify binding of a request to its
+worker, failure on EOF or nonzero exit, cooperative cancellation with a
+bounded terminate-and-reap deadline, and reservation cleanup after process
+exit. Retain direct execution until the worker path passes its own acceptance.
+
+Speculative decoding remains open (CAP-046). The pin exposes MTP model and
+context primitives in `include/llama.h`. Draft/target validation, draft
+generation and acceptance use the C++ orchestration in `common/speculative.h`,
+excluded by the release build. A reviewed adapter around verified
+orchestration must own the two reservations and contexts and provide
+cancellation and ordinary-generation fallback before exposing an execution
+control. Parallel scheduling, expert telemetry, predictive loading, managed
+NVMe transfers and multi-GPU execution retain their own acceptance criteria.
+
+**Next target task.** Build a trusted candidate and run the packaged CPU
+and single-accelerator checks in the [qualification runbook](reports/TALVIK-QUALIFICATION-RUNBOOK.md).
+The Ryzen/RTX workstation and Minisforum remain primary targets. Actual
+access, candidate scope, and the existing [founder decisions](MARINAOS-UNRESOLVED-ARCHITECTURE-DECISIONS.md)
+remain open. Gate the January 2027 release on trusted b12060 artifacts,
+real native execution and embeddings, packaged SDKs, applicable GPU and
+container evidence, installation and upgrade, context growth and isolation,
+and native crash containment. Multi-GPU qualification is independent of
+CPU and single-accelerator deployment. MarinaOS M0 stays independently gated.
+
+## Previous continuation · Target sizing and native cache preparation
 
 Continued `feature/talvik-restoration-memory-hierarchy` from `e1cb5ba`.
 The clean shallow upstream checkout still resolves `b12060` to
