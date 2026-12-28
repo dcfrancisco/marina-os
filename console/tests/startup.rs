@@ -104,3 +104,81 @@ fn daemon_rejects_an_occupied_http_port_before_starting_the_runtime() {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn private_worker_negotiates_and_shuts_down_without_loading_a_model() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    fn write_frame(output: &mut impl Write, value: &serde_json::Value) {
+        let payload = serde_json::to_vec(value).unwrap();
+        output
+            .write_all(&u32::try_from(payload.len()).unwrap().to_be_bytes())
+            .unwrap();
+        output.write_all(&payload).unwrap();
+    }
+
+    fn read_frame(input: &mut impl Read) -> serde_json::Value {
+        let mut length = [0; 4];
+        input.read_exact(&mut length).unwrap();
+        let length = u32::from_be_bytes(length) as usize;
+        assert!(length <= 1024);
+        let mut payload = vec![0; length];
+        input.read_exact(&mut payload).unwrap();
+        serde_json::from_slice(&payload).unwrap()
+    }
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_talvikd"))
+        .arg("--native-worker-v1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut commands = child.stdin.take().unwrap();
+    write_frame(
+        &mut commands,
+        &serde_json::json!({
+            "sequence": 0, "body": {"Hello": {"versions": [1], "model": "startup-only"}}
+        }),
+    );
+    if oid_runtime::LlamaCppAdapter::native_available() {
+        write_frame(
+            &mut commands,
+            &serde_json::json!({"sequence": 1, "body": "Shutdown"}),
+        );
+    }
+    drop(commands);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("private worker did not exit");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status}");
+    let mut output = child.stdout.take().unwrap();
+    let ready = read_frame(&mut output);
+    if oid_runtime::LlamaCppAdapter::native_available() {
+        assert_eq!(
+            ready,
+            serde_json::json!({
+                "sequence": 0, "body": {"Ready": {"version": 1, "pid": child.id(), "model": "startup-only"}}
+            })
+        );
+        assert_eq!(
+            read_frame(&mut output),
+            serde_json::json!({"sequence": 1, "body": "Ack"})
+        );
+    } else {
+        assert_eq!(ready["sequence"], 0);
+        assert!(ready["body"]["Error"]["NativeUnavailable"].is_string());
+    }
+    assert_eq!(output.read(&mut [0; 1]).unwrap(), 0);
+}

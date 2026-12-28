@@ -222,7 +222,43 @@ resource admission, request cancellation, runtime metrics, model residency,
 and recovery logic. Each still needs the contract and platform evidence named
 in its work package before it is advertised as production-ready.
 
-## Current continuation · Native reliability and embedding expansion
+## Current continuation · Supervised native execution
+
+Continued `feature/talvik-restoration-memory-hierarchy` from `818d1b7`.
+The source dependency remains llama.cpp b12060,
+`e4b6c8ca6a6e8da70248da30709e897e7cc8615e`. Trusted package provenance
+and native execution require separate target evidence.
+
+| Commit | Implemented and checked offline |
+| --- | --- |
+| `0428661` | Opt-in Unix model workers, private versioned IPC, model/sequence ownership, request deadlines, cancellation, kill/reap, and retirement of confirmed lost residency. Synthetic process tests cover malformed frames, startup timeouts, unexpected exits, aborts and cancellation. The existing direct path remains available. |
+| `b86e10a` | Worker host reserves are counted separately from weights and KV. Context handoff keeps the one-idle-context policy and one-active FIFO baseline. The synthetic runtime fixture preserves the unaffected pinned model, clears the failed slot and allows a later load. |
+| `cfb237c` | Target-only draft pair preflight uses upstream vocabulary compatibility and checks both decoder context limits. Optional `libllama-common` bytes are covered by the build receipt. Offline checks cover syntax against pinned headers and synthetic receipt verification. |
+
+Scoped strict Clippy and formatting passed. The actual daemon worker
+entry negotiated readiness and shut down without loading a model.
+All 66 capability records and historical criteria remain tracked.
+
+**Next source task.** After a staged b12060 common library is available,
+wire the reviewed upstream speculative orchestration behind the existing
+backend and worker boundary. Admit draft and target allocations atomically
+under operator limits, own their contexts and cancellation by request, and
+verify ordinary-generation fallback and draft acceptance/rejection telemetry
+with synthetic fixtures before allowing real execution. Keep the current
+serialized baseline. Multiple native slots still need independent context
+admission and measured isolation. Windows supervision, native discovery
+isolation in the parent, production expert caching, predictive prefetch,
+managed transfers and multi-GPU qualification remain open.
+
+**Next target task.** Run the [supervised native worker procedure](reports/TALVIK-QUALIFICATION-RUNBOOK.md#supervised-native-worker-acceptance)
+on the trusted Ryzen/RTX and Minisforum candidates. Preserve January 2027
+as a conditional objective with native and packaged embedding/SDK, upgrade,
+context/isolation, GPU container and fault-containment gates. CAP-042 still
+requires measured allocation, transfer and recovery. MarinaOS M0 remains
+independent. Target availability, candidate promotion, and the existing
+[founder decisions](MARINAOS-UNRESOLVED-ARCHITECTURE-DECISIONS.md) remain open.
+
+## Previous continuation · Native reliability and embedding expansion
 
 Continued `feature/talvik-restoration-memory-hierarchy` from `9946f39`.
 The verified upstream source remains llama.cpp b12060,

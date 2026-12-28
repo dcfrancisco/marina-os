@@ -50,6 +50,33 @@ acceptance track. Record failed and deferred gates against the exact profile
 and artifact. January 2027 remains conditional on hardware availability
 and successful acceptance.
 
+### Supervised native worker acceptance
+
+The offline `private_worker_negotiates_and_shuts_down_without_loading_a_model`
+startup test exercises the actual daemon's private child entry point. On the
+authorized target, run the candidate daemon in a disposable state directory
+with `TALVIK_SUPERVISED_NATIVE=1`. Capture parent and worker process identities
+and the exact CPU or GPU route. Repeat normal generation, embeddings, context
+reset, and cancellation in supervised and direct mode against the same model
+artifacts and request options.
+
+1. Make models A and B resident. Establish a warm context on A and begin a
+   stream on B. Terminate only B's recorded worker after the first chunk.
+2. Verify one terminal result for B, no replay, and continued daemon health.
+   Verify A stayed resident and its worker identity did not change. Any
+   previous idle context may have been cleared by the one-idle-context policy.
+3. Confirm B's PID is reaped and its weight, context and process reservations
+   are cleared. With admission permitted, explicitly reload B or submit a
+   fresh request. Verify B acquires a new worker identity.
+4. Exercise normal cancellation and a deliberately unresponsive worker.
+   Record cancellation latency, termination, reaping, state cleanup and the
+   next FIFO request's outcome. Repeat under the candidate's RAM and VRAM limits.
+
+Keep result, worker/PID and resource evidence for CPU and each advertised
+accelerator. The direct baseline and parent hardware probing still cross
+the native library in the daemon. A worker smoke test cannot qualify those
+paths, OS-specific process behavior, release packaging, or real native faults.
+
 ## 1. Record identities and prepare native dependencies
 
 Record `git rev-parse HEAD`, `git status --short`, `talvik --json version`, running daemon identity, model SHA-256, native source pin, native library hashes and host/device details. The source commit and installed daemon must not be inferred from each other. For the reported Intel installation the API base is `http://127.0.0.1:11435/v1`; `/readyz` is a service check, not inference acceptance.
