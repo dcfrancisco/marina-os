@@ -34,3 +34,12 @@ path. Synthetic tests cover an idle handoff, simultaneous arrivals, queue
 capacity, expiry, and cancellation of a waiter while another request owns the
 active slot. Parallel worker context ownership, bounded token buffering,
 and comparative native measurements remain open.
+
+The supervised Unix backend owns a process and context per admitted model.
+The runtime reserves an estimated 64 MiB per resident worker separately from
+model weights, KV and observed usage. The candidate reserve participates in
+headroom and operator budget checks. The runtime releases the previous
+worker's idle context before another model starts, preserving the one-idle-
+context policy. Worker traffic has bounded directional backpressure. The
+runtime still admits one active generation. Independent concurrent context
+reservation, scheduler slots and native concurrency measurements remain open.

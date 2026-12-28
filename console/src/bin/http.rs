@@ -692,6 +692,8 @@ fn resource_inventory_json(
         })),
         "accounting": inventory.accounting.map(|accounting| json!({
             "estimated_resident_weight_bytes": accounting.resident_weight_bytes,
+            "worker_host_reserve_per_model_bytes": accounting.worker_host_reserve_per_model_bytes,
+            "resident_worker_host_reserve_bytes": accounting.resident_worker_host_reserve_bytes,
             "resident_weights_unknown": accounting.resident_weights_unknown,
             "dedicated_vram_weight_bound_bytes": accounting.dedicated_vram_weight_bound_bytes,
             "dedicated_vram_context_bound_bytes": accounting.dedicated_vram_context_bound_bytes,

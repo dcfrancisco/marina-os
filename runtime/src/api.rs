@@ -32,6 +32,10 @@ pub struct MemoryBudgets {
 pub struct ResourceAccounting {
     /// Sum of known resident weight sizes, counted once per model.
     pub resident_weight_bytes: u64,
+    /// Estimated process overhead reserved for each admitted worker.
+    pub worker_host_reserve_per_model_bytes: u64,
+    /// Estimated overhead for all currently resident process workers.
+    pub resident_worker_host_reserve_bytes: u64,
     /// Models without a known weight size.
     pub resident_weights_unknown: usize,
     /// Conservative dedicated VRAM weight bound, excluding known shared pools.

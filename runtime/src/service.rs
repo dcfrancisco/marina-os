@@ -258,6 +258,7 @@ pub struct MarinaRuntime {
     generation_admission: Arc<Mutex<()>>,
     generation_memory: Arc<Mutex<GenerationMemory>>,
     active_load_bytes: Arc<AtomicU64>,
+    worker_host_reserve_bytes: u64,
     execution: Arc<Mutex<BTreeMap<String, crate::api::ExecutionConfiguration>>>,
     pending_generations: Arc<Mutex<VecDeque<PendingGeneration>>>,
     resource_policy: ResourcePolicy,
@@ -288,6 +289,7 @@ impl MarinaRuntime {
     ) -> Self {
         let backends = BackendManager::new(bus.clone());
         let backend_id = backend.descriptor().id;
+        let worker_host_reserve_bytes = backend.worker_host_reserve_bytes();
         let _ = backends.register(backend);
         let _ = backends.enable(&backend_id);
         let models = config
@@ -326,6 +328,7 @@ impl MarinaRuntime {
             generation_admission: Arc::new(Mutex::new(())),
             generation_memory: Arc::new(Mutex::new(GenerationMemory::default())),
             active_load_bytes: Arc::new(AtomicU64::new(0)),
+            worker_host_reserve_bytes,
             execution: Arc::new(Mutex::new(BTreeMap::new())),
             pressure: Arc::new(Mutex::new(
                 crate::service_pressure::PressureState::from_environment(),
@@ -420,6 +423,14 @@ impl MarinaRuntime {
         }
     }
 
+    fn refresh_worker_residency(&self) {
+        if self.worker_host_reserve_bytes != 0 {
+            if let Ok(_residency) = self.residency_lock.try_lock() {
+                self.reconcile_worker_losses();
+            }
+        }
+    }
+
     fn forget_context(&self, id: &str) {
         if let Ok(mut memory) = self.generation_memory.lock() {
             memory.retained_contexts.remove(id);
@@ -470,6 +481,7 @@ impl MarinaRuntime {
             hardware.admission_available_bytes(),
             accounting
                 .resident_weight_bytes
+                .saturating_add(accounting.resident_worker_host_reserve_bytes)
                 .saturating_add(accounting.retained_context_bytes),
             context,
             context.saturating_sub(retained_for_model),
@@ -486,6 +498,10 @@ impl MarinaRuntime {
             retained_context_bytes,
             active_context_bytes,
             active_load_bytes: self.active_load_bytes.load(Ordering::Relaxed),
+            worker_host_reserve_per_model_bytes: self.worker_host_reserve_bytes,
+            resident_worker_host_reserve_bytes: self
+                .worker_host_reserve_bytes
+                .saturating_mul(loaded.len() as u64),
             observed_dedicated_vram_bytes: Some(0),
             ..Default::default()
         };
@@ -804,13 +820,7 @@ impl MarinaRuntime {
         sender: mpsc::Sender<GenerationMessage>,
         cancellation: &Arc<AtomicBool>,
     ) -> Result<(), RuntimeError> {
-        {
-            let _residency = self
-                .residency_lock
-                .lock()
-                .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
-            self.reconcile_worker_losses();
-        }
+        self.prepare_generation_residency(&request.model_id)?;
         self.recover_for_generation(&request)?;
         let residency = self
             .residency_lock
@@ -980,6 +990,42 @@ impl MarinaRuntime {
             return Err(RuntimeError::ModelLifecycle(format!(
                 "could not start generation worker: {error}"
             )));
+        }
+        Ok(())
+    }
+
+    fn prepare_generation_residency(&self, target: &str) -> Result<(), RuntimeError> {
+        let _residency = self
+            .residency_lock
+            .lock()
+            .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
+        self.reconcile_worker_losses();
+        if self.worker_host_reserve_bytes == 0 {
+            return Ok(());
+        }
+        // Direct llama.cpp already drops other models' idle contexts on
+        // generation. Independent children need the equivalent reset here.
+        let others: Vec<_> = self
+            .generation_memory
+            .lock()
+            .map_err(|_| RuntimeError::ModelLifecycle("generation unavailable".to_owned()))?
+            .retained_contexts
+            .keys()
+            .filter(|id| id.as_str() != target)
+            .cloned()
+            .collect();
+        for id in others {
+            if let Err(error) = self.backends.reset_context(&id) {
+                self.reconcile_worker_losses();
+                if self
+                    .loaded
+                    .lock()
+                    .is_ok_and(|loaded| loaded.contains_key(&id))
+                {
+                    return Err(error);
+                }
+            }
+            self.forget_context(&id);
         }
         Ok(())
     }
@@ -1444,6 +1490,7 @@ impl PlacementEvaluation<'_> {
     fn resident_host_bound(&self) -> u64 {
         self.accounting
             .resident_weight_bytes
+            .saturating_add(self.accounting.resident_worker_host_reserve_bytes)
             .saturating_add(self.accounting.retained_context_bytes)
             .saturating_add(self.accounting.active_context_bytes)
             .saturating_add(self.accounting.active_load_bytes)
@@ -1495,7 +1542,8 @@ impl PlacementEvaluation<'_> {
 
     fn host_load_check(&self) -> Result<(), RuntimeError> {
         let reservation = peak_model_footprint(self.model_bytes, self.policy.load_peak_percent)
-            .saturating_add(self.context_bytes);
+            .saturating_add(self.context_bytes)
+            .saturating_add(self.accounting.worker_host_reserve_per_model_bytes);
         check_host_limits(
             self.hardware.admission_available_bytes(),
             self.resident_host_bound(),
@@ -2096,9 +2144,7 @@ impl RuntimeService for MarinaRuntime {
 
     #[allow(clippy::too_many_lines)]
     fn snapshot(&self) -> RuntimeSnapshot {
-        if let Ok(_residency) = self.residency_lock.try_lock() {
-            self.reconcile_worker_losses();
-        }
+        self.refresh_worker_residency();
 
         let last_used = self
             .last_used
@@ -2224,6 +2270,7 @@ impl RuntimeService for MarinaRuntime {
     }
 
     fn model_list(&self) -> Vec<ModelMetadata> {
+        self.refresh_worker_residency();
         let resident = self
             .loaded
             .lock()
@@ -2248,6 +2295,7 @@ impl RuntimeService for MarinaRuntime {
     }
 
     fn model_inspect(&self, id: &str) -> Option<ModelMetadata> {
+        self.refresh_worker_residency();
         self.models.inspect(id)
     }
 
@@ -2349,6 +2397,7 @@ impl RuntimeService for MarinaRuntime {
         })?;
         let resident_bytes = accounting
             .resident_weight_bytes
+            .saturating_add(accounting.resident_worker_host_reserve_bytes)
             .saturating_add(accounting.retained_context_bytes)
             .saturating_add(accounting.active_context_bytes);
         let context_bytes = context_reservation(DEFAULT_CONTEXT_SIZE, kv_rate)?;
@@ -2382,7 +2431,9 @@ impl RuntimeService for MarinaRuntime {
                     .to_owned(),
             ));
         }
-        let load_bytes = peak_estimated_model_bytes.saturating_add(context_bytes);
+        let load_bytes = peak_estimated_model_bytes
+            .saturating_add(context_bytes)
+            .saturating_add(self.worker_host_reserve_bytes);
         self.bus.publish(&RuntimeEvent::ModelLoading(id.to_owned()));
         self.models.set_status(id, &ModelStatus::Loading)?;
         self.active_load_bytes.store(load_bytes, Ordering::Relaxed);
@@ -2404,7 +2455,10 @@ impl RuntimeService for MarinaRuntime {
                     self.hardware.snapshot().admission_available_bytes(),
                     resident_bytes,
                     context_bytes.saturating_add(accounting.active_context_bytes),
-                    loaded.memory_bytes.saturating_add(context_bytes),
+                    loaded
+                        .memory_bytes
+                        .saturating_add(context_bytes)
+                        .saturating_add(self.worker_host_reserve_bytes),
                     &self.resource_policy,
                 ) {
                     let cleanup = self.backends.unload_model(id).err();
@@ -2561,7 +2615,12 @@ impl RuntimeService for MarinaRuntime {
         let _residency = self.residency_lock.lock().map_err(|_| {
             RuntimeError::ModelLifecycle("embedding model residency unavailable".to_owned())
         })?;
-        let Some(tokens) = self.backends.embedding_token_count(request)? else {
+        self.reconcile_worker_losses();
+        let Some(tokens) = self
+            .backends
+            .embedding_token_count(request)
+            .inspect_err(|_| self.reconcile_worker_losses())?
+        else {
             return self.backends.embeddings(request);
         };
         let model = self
@@ -2579,6 +2638,7 @@ impl RuntimeService for MarinaRuntime {
             hardware.admission_available_bytes(),
             accounting
                 .resident_weight_bytes
+                .saturating_add(accounting.resident_worker_host_reserve_bytes)
                 .saturating_add(accounting.retained_context_bytes),
             transient.saturating_add(accounting.active_context_bytes),
             transient.saturating_add(accounting.active_context_bytes),
@@ -2586,7 +2646,9 @@ impl RuntimeService for MarinaRuntime {
         )?;
         self.active_load_bytes.store(transient, Ordering::Relaxed);
         let _reservation = LoadReservation(&self.active_load_bytes);
-        self.backends.embeddings(request)
+        self.backends
+            .embeddings(request)
+            .inspect_err(|_| self.reconcile_worker_losses())
     }
 
     fn model_profile(&self, model_id: &str) -> Option<oid_model_runner::ModelProfile> {
@@ -2716,6 +2778,7 @@ impl RuntimeService for MarinaRuntime {
     }
 
     fn resource_inventory(&self) -> crate::api::ResourceInventory {
+        self.refresh_worker_residency();
         let model_directory = self
             .config
             .model_directory
@@ -3934,6 +3997,39 @@ mod tests {
     }
 
     #[test]
+    fn worker_reservations_count_resident_and_candidate_overhead_once() {
+        let hardware = HardwareSnapshot {
+            available_ram_bytes: Some(1024),
+            ..HardwareSnapshot::default()
+        };
+        let policy = ResourcePolicy {
+            safety_margin_bytes: 0,
+            load_peak_percent: 100,
+            memory_budget_bytes: Some(40),
+            ..ResourcePolicy::default()
+        };
+        let mut evaluation = super::PlacementEvaluation {
+            hardware: &hardware,
+            policy: &policy,
+            accounting: crate::api::ResourceAccounting {
+                resident_weight_bytes: 7,
+                resident_worker_host_reserve_bytes: 10,
+                worker_host_reserve_per_model_bytes: 10,
+                retained_context_bytes: 3,
+                ..crate::api::ResourceAccounting::default()
+            },
+            model_bytes: 6,
+            context_bytes: 4,
+        };
+        assert!(evaluation.host_load_check().is_ok());
+        evaluation.accounting.worker_host_reserve_per_model_bytes += 1;
+        assert!(matches!(
+            evaluation.host_load_check(),
+            Err(RuntimeError::ResourceAdmission { .. })
+        ));
+    }
+
+    #[test]
     fn aggregate_budget_includes_resident_models_once() {
         let policy = ResourcePolicy {
             memory_budget_bytes: Some(2_000),
@@ -4725,9 +4821,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn supervised_worker_exit_releases_model_and_context_and_keeps_other_model() {
         let root = temporary_root("supervised-worker");
-        let runtime = MarinaRuntime::start_with_backend_and_hardware(
+        let mut runtime = MarinaRuntime::start_with_backend_and_hardware(
             RuntimeConfig {
                 model_directory: Some(root),
                 ..RuntimeConfig::default()
@@ -4768,6 +4865,17 @@ mod tests {
                 .unwrap();
             runtime.model_load(id).unwrap();
         }
+        runtime
+            .resource_policy
+            .pinned_models
+            .insert("beta".to_owned());
+        assert_eq!(
+            runtime
+                .accounting(&runtime.hardware.snapshot())
+                .unwrap()
+                .resident_worker_host_reserve_bytes,
+            128 * 1_048_576
+        );
         let request = |id: &str, prompt: &str| GenerationRequest {
             request_id: format!("{id}-{prompt}"),
             model_id: id.to_owned(),
@@ -4799,6 +4907,18 @@ mod tests {
             assert_eq!(memory.model_context_bound("alpha"), 0);
         }
         assert_eq!(runtime.snapshot().loaded_models, ["beta"]);
+        assert!(runtime
+            .model_unload("beta")
+            .unwrap_err()
+            .to_string()
+            .contains("pinned"));
+        assert_eq!(
+            runtime
+                .accounting(&runtime.hardware.snapshot())
+                .unwrap()
+                .resident_worker_host_reserve_bytes,
+            64 * 1_048_576
+        );
         let next = runtime.generate(request("beta", "normal")).unwrap();
         assert!(matches!(
             next.recv_timeout(wait),
@@ -4807,7 +4927,32 @@ mod tests {
         assert!(
             matches!(next.recv_timeout(wait), Ok(GenerationMessage::Completed(result)) if result.request_id == "beta-normal")
         );
+        assert!(
+            runtime
+                .generation_memory
+                .lock()
+                .unwrap()
+                .model_context_bound("beta")
+                > 0
+        );
         runtime.model_load("alpha").unwrap();
+        let restored = runtime.generate(request("alpha", "normal")).unwrap();
+        assert!(matches!(
+            restored.recv_timeout(wait),
+            Ok(GenerationMessage::Token(_))
+        ));
+        assert!(matches!(
+            restored.recv_timeout(wait),
+            Ok(GenerationMessage::Completed(_))
+        ));
+        assert_eq!(
+            runtime
+                .generation_memory
+                .lock()
+                .unwrap()
+                .model_context_bound("beta"),
+            0
+        );
         assert_eq!(runtime.snapshot().loaded_models, ["alpha", "beta"]);
     }
 

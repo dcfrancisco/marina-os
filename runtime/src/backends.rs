@@ -153,6 +153,10 @@ pub trait Backend: Send + Sync {
     ///
     /// Returns an error when the backend cannot inspect its model source.
     fn list_models(&self) -> Result<Vec<String>, RuntimeError>;
+    /// Estimated service overhead reserved per resident process worker.
+    fn worker_host_reserve_bytes(&self) -> u64 {
+        0
+    }
     /// Consume confirmed losses of model residency after backend faults.
     fn take_lost_models(&self) -> Vec<String> {
         Vec::new()

@@ -186,6 +186,10 @@ impl Backend for SupervisedBackend {
             .collect())
     }
 
+    fn worker_host_reserve_bytes(&self) -> u64 {
+        64 * 1_048_576
+    }
+
     fn take_lost_models(&self) -> Vec<String> {
         let Ok(mut residents) = self.residents.lock() else {
             return Vec::new();

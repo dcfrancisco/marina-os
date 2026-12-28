@@ -502,15 +502,14 @@
         "WP-0094"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "Partial. Serialized one-active generation in `runtime/src/service.rs` now promotes waiters FIFO and retains their original stream and cancellation ownership. Offline `service::tests::simultaneous_generation_requests_queue_without_rejection_or_lost_wakeup` and `service::tests::queue_capacity_and_admission_deadline_are_bounded` passed.",
+      "implementation_evidence": "Partial. Serialized one-active generation in `runtime/src/service.rs` now promotes waiters FIFO and retains their original stream and cancellation ownership. The opt-in per-model workers have independent residency and host reservations while the scheduler continues to admit one generation. Offline `service::tests::worker_reservations_count_resident_and_candidate_overhead_once`, FIFO and cancellation fixtures passed.",
       "source_references": [
         "runtime/src/service.rs"
       ],
       "acceptance_criteria": "Compare parallel/serialized",
       "acceptance_subcriteria": {},
       "test_references": [
-        "service::tests::queue_capacity_and_admission_deadline_are_bounded",
-        "service::tests::simultaneous_generation_requests_queue_without_rejection_or_lost_wakeup"
+        "service::tests::worker_reservations_count_resident_and_candidate_overhead_once"
       ],
       "qualification_status": "Deferred pending measurements",
       "supported_platforms": [],
