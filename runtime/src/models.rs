@@ -131,7 +131,7 @@ pub fn inspect_artifact_experts(path: &Path) -> std::io::Result<oid_model_runner
 }
 
 /// Model lifecycle status represented by metadata only.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ModelStatus {
     /// Metadata is registered but no backend has loaded it.
     Registered,
@@ -172,7 +172,7 @@ impl ModelStatus {
 }
 
 /// Descriptive metadata for a model artifact.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelMetadata {
     /// Stable model identifier.
     pub id: String,

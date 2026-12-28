@@ -376,3 +376,28 @@ The deterministic synthetic worker fixture verifies explicit failure, reset
 accounting, and successful subsequent work. Native process termination, aborts,
 segfaults, and forced cancellation still require the supervised process boundary
 in ADR-0026.
+
+### Opt-in native process supervision
+
+`TALVIK_SUPERVISED_NATIVE=1` starts one child per admitted model on Unix.
+`talvikd` executes its own binary on a private entry point with inherited
+point-to-point descriptors. The worker uses the existing native adapter for
+load, generation, tokenization, embeddings, context reset and unload.
+Version and worker PID are checked at readiness. The 64 MiB wire-frame limit,
+model ownership, sequence validation, bounded transport backpressure, load
+and request deadlines, cancellation grace, and kill/reap are enforced in the
+adapter boundary. `TALVIK_WORKER_TIMEOUT_SECONDS` is an optional generation
+deadline from 1 to 3600 seconds (default 600). Cancellation gets up to 500 ms
+for cooperation before the process is killed. The daemon clears a dead
+worker's residency and context accounting after confirmed exit. A subsequent
+request can load a replacement under the usual admission and recovery policy.
+The failed stream is never replayed.
+
+The operating system's process boundary covers work delegated to the child.
+Hardware discovery in the parent still calls native device probes; this is
+not isolation of all native calls. A killed process can also remain
+unreaped within the configured wait if the OS cannot complete its exit.
+Windows keeps the direct path and reports unsupported if supervision is
+explicitly requested. Archive-host checks use synthetic processes.
+Real model crash recovery, GPU allocation and cancellation, hung process
+recovery and packaged target acceptance remain open under ADR-0026.

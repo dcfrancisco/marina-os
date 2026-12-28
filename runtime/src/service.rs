@@ -271,7 +271,11 @@ impl MarinaRuntime {
         Self::start_with_backend(config, bus, Box::new(LlamaCppAdapter::new()))
     }
 
-    fn start_with_backend(config: RuntimeConfig, bus: EventBus, backend: Box<dyn Backend>) -> Self {
+    pub(crate) fn start_with_backend(
+        config: RuntimeConfig,
+        bus: EventBus,
+        backend: Box<dyn Backend>,
+    ) -> Self {
         let hardware = HardwareService::detect(&bus);
         Self::start_with_backend_and_hardware(config, bus, backend, hardware)
     }
@@ -371,15 +375,48 @@ impl MarinaRuntime {
     }
 
     fn finish_generation(&self, cancellation: &Arc<AtomicBool>, retain_context: bool) {
+        let residency = self.residency_lock.try_lock().ok();
         if let Ok(mut memory) = self.generation_memory.lock() {
             if let Some(active) = memory.take_active(cancellation) {
-                if retain_context {
+                if retain_context
+                    && self
+                        .loaded
+                        .lock()
+                        .is_ok_and(|loaded| loaded.contains_key(&active.model_id))
+                {
                     let retained = memory.retained_contexts.entry(active.model_id).or_default();
                     *retained = (*retained).max(active.context_bytes);
                 } else {
                     memory.retained_contexts.remove(&active.model_id);
                 }
             }
+        }
+        if residency.is_some() {
+            self.reconcile_worker_losses();
+        }
+    }
+
+    // Called with residency locked, so stale failure evidence cannot remove
+    // a replacement installed for the same model.
+    fn reconcile_worker_losses(&self) {
+        for id in self.backends.take_lost_models() {
+            if let Ok(mut loaded) = self.loaded.lock() {
+                loaded.remove(&id);
+            }
+            self.forget_context(&id);
+            if let Ok(mut plans) = self.execution.lock() {
+                plans.remove(&id);
+            }
+            if let Ok(mut last_used) = self.last_used.lock() {
+                last_used.remove(&id);
+            }
+            if let Err(error) = self.models.set_status(&id, &ModelStatus::Registered) {
+                self.bus
+                    .publish(&RuntimeEvent::ErrorRaised(error.to_string()));
+            }
+            self.bus.publish(&RuntimeEvent::WarningRaised(format!(
+                "native worker for model {id} exited; residency cleared"
+            )));
         }
     }
 
@@ -588,6 +625,7 @@ impl MarinaRuntime {
             .residency_lock
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
+        self.reconcile_worker_losses();
         if self
             .generation_memory
             .lock()
@@ -766,6 +804,13 @@ impl MarinaRuntime {
         sender: mpsc::Sender<GenerationMessage>,
         cancellation: &Arc<AtomicBool>,
     ) -> Result<(), RuntimeError> {
+        {
+            let _residency = self
+                .residency_lock
+                .lock()
+                .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
+            self.reconcile_worker_losses();
+        }
         self.recover_for_generation(&request)?;
         let residency = self
             .residency_lock
@@ -2051,6 +2096,10 @@ impl RuntimeService for MarinaRuntime {
 
     #[allow(clippy::too_many_lines)]
     fn snapshot(&self) -> RuntimeSnapshot {
+        if let Ok(_residency) = self.residency_lock.try_lock() {
+            self.reconcile_worker_losses();
+        }
+
         let last_used = self
             .last_used
             .lock()
@@ -2242,6 +2291,7 @@ impl RuntimeService for MarinaRuntime {
             .residency_lock
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
+        self.reconcile_worker_losses();
         if self
             .loaded
             .lock()
@@ -2431,6 +2481,7 @@ impl RuntimeService for MarinaRuntime {
             .residency_lock
             .lock()
             .map_err(|_| RuntimeError::ModelLifecycle("residency unavailable".to_owned()))?;
+        self.reconcile_worker_losses();
         let model = self
             .models
             .inspect(id)
@@ -4671,6 +4722,94 @@ mod tests {
 
     use crate::backends::{Backend, BackendDescriptor, BackendHealth, LoadedModel, StreamChunk};
     use oid_shared::RuntimeError;
+
+    #[cfg(unix)]
+    #[test]
+    fn supervised_worker_exit_releases_model_and_context_and_keeps_other_model() {
+        let root = temporary_root("supervised-worker");
+        let runtime = MarinaRuntime::start_with_backend_and_hardware(
+            RuntimeConfig {
+                model_directory: Some(root),
+                ..RuntimeConfig::default()
+            },
+            EventBus::new(),
+            Box::new(crate::native_worker::SupervisedBackend::fixture()),
+            HardwareService::from_snapshot(HardwareSnapshot {
+                available_ram_bytes: Some(4 * 1_073_741_824),
+                accelerator_devices: vec![oid_model_runner::DeviceCapability {
+                    backend: oid_model_runner::ExecutionBackend::Cpu,
+                    name: "portable CPU".to_owned(),
+                    compiled: true,
+                    available: true,
+                    free_memory_bytes: None,
+                    total_memory_bytes: None,
+                    shared_memory: Some(true),
+                }],
+                ..HardwareSnapshot::default()
+            }),
+        );
+        for id in ["alpha", "beta"] {
+            runtime
+                .models
+                .register(ModelMetadata {
+                    id: id.to_owned(),
+                    name: id.to_owned(),
+                    family: "fixture".to_owned(),
+                    backend: "llama.cpp".to_owned(),
+                    quantization: "fixture".to_owned(),
+                    context_window: 4096,
+                    memory_requirement_mb: 1,
+                    capabilities: Vec::new(),
+                    status: ModelStatus::Registered,
+                    checksum: None,
+                    location: "unused.gguf".to_owned(),
+                    vision_projector_location: None,
+                })
+                .unwrap();
+            runtime.model_load(id).unwrap();
+        }
+        let request = |id: &str, prompt: &str| GenerationRequest {
+            request_id: format!("{id}-{prompt}"),
+            model_id: id.to_owned(),
+            prompt: prompt.to_owned(),
+            content: Vec::new(),
+            options: GenerationOptions::default(),
+            structured_output: None,
+        };
+        let stream = runtime.generate(request("alpha", "abort")).unwrap();
+        let wait = Duration::from_secs(3);
+        assert!(
+            matches!(stream.recv_timeout(wait), Ok(GenerationMessage::Token(token)) if token == "owned chunk")
+        );
+        assert!(matches!(
+            stream.recv_timeout(wait),
+            Ok(GenerationMessage::Failed(RuntimeError::NativeBackend(_)))
+        ));
+        assert!(
+            stream.recv_timeout(wait).is_err(),
+            "faulted stream must have one terminal message"
+        );
+        assert_eq!(
+            runtime.models.inspect("alpha").unwrap().status,
+            ModelStatus::Registered
+        );
+        {
+            let memory = runtime.generation_memory.lock().unwrap();
+            assert!(memory.active.is_none());
+            assert_eq!(memory.model_context_bound("alpha"), 0);
+        }
+        assert_eq!(runtime.snapshot().loaded_models, ["beta"]);
+        let next = runtime.generate(request("beta", "normal")).unwrap();
+        assert!(matches!(
+            next.recv_timeout(wait),
+            Ok(GenerationMessage::Token(_))
+        ));
+        assert!(
+            matches!(next.recv_timeout(wait), Ok(GenerationMessage::Completed(result)) if result.request_id == "beta-normal")
+        );
+        runtime.model_load("alpha").unwrap();
+        assert_eq!(runtime.snapshot().loaded_models, ["alpha", "beta"]);
+    }
 
     struct FailingWorker;
     impl Backend for FailingWorker {

@@ -100,7 +100,7 @@ pub struct LoadModelRequest {
 }
 
 /// Accelerator backend requested or selected for a model.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ExecutionBackend {
     /// Let Talvik select an eligible compiled and usable backend.
     #[default]
@@ -130,7 +130,7 @@ impl ExecutionBackend {
 }
 
 /// Policy controlling how a model may be placed.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum PlacementPolicy {
     /// Select conservatively from qualified routes and available memory.
     #[default]
@@ -157,7 +157,7 @@ impl PlacementPolicy {
 }
 
 /// Placement controls passed through the backend-neutral load boundary.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlacementRequest {
     /// Placement policy.
     pub policy: PlacementPolicy,
@@ -169,7 +169,7 @@ pub struct PlacementRequest {
 }
 
 /// Actual and requested placement facts retained with a resident model.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelPlacement {
     /// Requested policy.
     pub requested_policy: PlacementPolicy,
@@ -258,7 +258,7 @@ pub struct GenerationRequest {
 }
 
 /// One ordered input segment for a generation request.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ContentPart {
     /// Plain UTF-8 prompt content.
     Text(String),
@@ -267,11 +267,12 @@ pub enum ContentPart {
 }
 
 /// Request-scoped encoded image data.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ImageInput {
     /// Declared MIME type; the backend also verifies the encoded format.
     pub media_type: String,
     /// Encoded image bytes; never persisted by the model runner.
+    #[serde(with = "image_wire")]
     pub data: Vec<u8>,
 }
 
@@ -678,4 +679,23 @@ pub trait ModelRunner: Send + Sync {
 #[must_use]
 pub const fn boundary_name() -> &'static str {
     "model-runner"
+}
+
+mod image_wire {
+    use base64::prelude::{Engine as _, BASE64_STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&BASE64_STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        if encoded.len() > super::ImageInput::MAX_ENCODED_BYTES.div_ceil(3) * 4 {
+            return Err(serde::de::Error::custom("image exceeds the encoded limit"));
+        }
+        BASE64_STANDARD
+            .decode(encoded)
+            .map_err(serde::de::Error::custom)
+    }
 }

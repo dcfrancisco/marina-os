@@ -7,7 +7,7 @@ const MAX_SCHEMA_NODES: usize = 128;
 const MAX_OBJECT_PROPERTIES: usize = 8;
 
 /// A JSON output constraint that a backend may enforce during decoding.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum StructuredOutput {
     /// Generate one syntactically valid JSON object.
     JsonObject,

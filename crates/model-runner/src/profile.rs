@@ -1,7 +1,7 @@
 //! Backend-neutral facts and supported output formats for a loaded model.
 
 /// Safe context reuse supported by the selected backend and architecture.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum CacheStrategy {
     /// Context reuse is unavailable.
     Disabled,
@@ -12,7 +12,7 @@ pub enum CacheStrategy {
 }
 
 /// Tool output syntax that the serving edge can validate and parse.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ToolFormat {
     /// JSON function calls enclosed in XML-style `tool_call` markers.
     XmlJson,
@@ -21,7 +21,7 @@ pub enum ToolFormat {
 }
 
 /// Reasoning output syntax that can be separated from answer text.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ReasoningFormat {
     /// A leading think section with an explicit closing marker.
     ThinkTags,
@@ -91,11 +91,12 @@ impl ExpertInfo {
 /// This is backend support information, not a claim of model answer quality.
 // Capability facts are independent, not mutually exclusive lifecycle states.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelProfile {
     /// Architecture read from the artifact, independent of its filename.
     pub architecture: String,
     /// Expert routing metadata, without inferred active parameter counts.
+    #[serde(with = "expert_wire")]
     pub experts: ExpertInfo,
     /// Training context limit reported by the engine (not available RAM).
     pub context_length: u32,
@@ -146,5 +147,36 @@ mod tests {
         ] {
             assert_eq!(ExpertInfo::from_metadata(count, used).kind, "unknown");
         }
+    }
+}
+
+mod expert_wire {
+    use super::ExpertInfo;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct ExpertFacts {
+        count: Option<u32>,
+        used: Option<u32>,
+        invalid: bool,
+    }
+
+    pub fn serialize<S: Serializer>(info: &ExpertInfo, serializer: S) -> Result<S::Ok, S::Error> {
+        ExpertFacts {
+            count: info.expert_count,
+            used: info.experts_per_token,
+            invalid: info.explanation == Some("expert metadata is invalid or inconsistent"),
+        }
+        .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ExpertInfo, D::Error> {
+        let facts = ExpertFacts::deserialize(deserializer)?;
+        if facts.invalid {
+            return Ok(ExpertInfo::from_metadata(Some("invalid"), None));
+        }
+        let count = facts.count.map(|value| value.to_string());
+        let used = facts.used.map(|value| value.to_string());
+        Ok(ExpertInfo::from_metadata(count.as_deref(), used.as_deref()))
     }
 }

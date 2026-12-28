@@ -77,6 +77,17 @@ This is persistent in-process context ownership, not crash-isolated process
 workers; the latter remains open because a native assertion can still terminate
 the host process.
 
+The later opt-in Unix implementation runs one existing native adapter per
+resident model in a daemon child. The parent remains the sole authority for
+admission, registry state and request ownership. Worker v1 uses inherited
+point-to-point descriptors, a bounded framing protocol and an executable
+identity derived from the running daemon. It accepts only native model
+operations, with each child bound to one model. The supervisor terminates a
+child that exceeds the cancellation grace, reaps it and retires its model
+residency. Recovery uses a subsequent admitted request or explicit load.
+The in-process baseline remains available. WP-0098 target qualification must
+still demonstrate native crash containment, cancellation and model isolation.
+
 ## Invariants
 
 1. Requested model IDs are never substituted.

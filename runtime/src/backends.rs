@@ -21,7 +21,7 @@ pub struct BackendDescriptor {
 }
 
 /// Result of a backend model load operation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LoadedModel {
     /// Runtime model identifier.
     pub model_id: String,
@@ -60,7 +60,7 @@ pub enum BackendHealth {
 }
 
 /// Request passed to a backend generation operation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GenerationRequest {
     /// Correlation identifier for cancellation and tracing.
     pub request_id: String,
@@ -88,7 +88,7 @@ pub struct StreamChunk {
 }
 
 /// Placeholder embeddings request.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EmbeddingsRequest {
     /// Model identifier.
     pub model_id: String,
@@ -97,14 +97,14 @@ pub struct EmbeddingsRequest {
 }
 
 /// Placeholder embeddings result.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EmbeddingsResult {
     /// Deterministic placeholder vector.
     pub values: Vec<f32>,
 }
 
 /// Placeholder tool capability description.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolSupport {
     /// Whether the backend can expose tools.
     pub supported: bool,
@@ -153,6 +153,10 @@ pub trait Backend: Send + Sync {
     ///
     /// Returns an error when the backend cannot inspect its model source.
     fn list_models(&self) -> Result<Vec<String>, RuntimeError>;
+    /// Consume confirmed losses of model residency after backend faults.
+    fn take_lost_models(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Load a model by runtime model identifier.
     ///
     /// # Errors
@@ -475,6 +479,17 @@ impl BackendManager {
             .lock()
             .ok()
             .and_then(|state| state.backends.get(id).map(|backend| backend.health()))
+    }
+
+    pub(crate) fn take_lost_models(&self) -> Vec<String> {
+        let Ok(state) = self.lock_state() else {
+            return Vec::new();
+        };
+        state
+            .active
+            .as_ref()
+            .and_then(|id| state.backends.get(id))
+            .map_or_else(Vec::new, |backend| backend.take_lost_models())
     }
 
     /// Load a model through the selected active backend.

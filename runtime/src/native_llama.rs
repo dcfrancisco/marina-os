@@ -55,7 +55,7 @@ impl LlamaCppAdapter {
         }
     }
 
-    fn load_configured(
+    pub(crate) fn load_configured(
         &self,
         model: &ModelMetadata,
         placement: &oid_model_runner::PlacementRequest,

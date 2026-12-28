@@ -20,6 +20,8 @@ pub mod lifecycle;
 pub mod logging;
 pub mod models;
 pub mod native_llama;
+#[cfg(unix)]
+mod native_worker;
 pub mod security;
 pub mod service;
 mod service_pressure;

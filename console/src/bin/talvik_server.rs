@@ -46,7 +46,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .transpose()?;
     let listener = ipc::bind_listener()?;
     let configuration = config::load().map_err(std::io::Error::other)?;
-    let runtime = Arc::new(Runtime::start(configuration)?);
+    let runtime = Arc::new(
+        if std::env::var_os("TALVIK_SUPERVISED_NATIVE").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            Runtime::start_supervised(configuration)?
+        } else {
+            Runtime::start(configuration)?
+        },
+    );
     if let Err(error) = runtime.record_machine_profile(&build_info::json("talvikd", None)) {
         eprintln!("Talvik machine capability profile could not be saved: {error}");
     }

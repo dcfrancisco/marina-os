@@ -16,6 +16,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         None => server::run(),
+        #[cfg(unix)]
+        Some("--native-worker-v1") if args.next().is_none() => {
+            oid_runtime::Runtime::run_native_worker()?;
+            Ok(())
+        }
         Some("--help" | "-h" | "help") => {
             println!("Talvik local model service daemon\n\nUsage:\n  talvikd");
             Ok(())

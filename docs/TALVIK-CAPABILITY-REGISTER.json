@@ -852,19 +852,20 @@
         "WP-0098"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "In-process context ownership. `runtime/src/service.rs` reports worker unwind and releases its active slot. The native adapter catches Rust worker unwind outside the resident-model lock lifetime. Offline `tests::worker_unwind_fails_its_request_and_releases_admission` passed.",
+      "implementation_evidence": "Partial. The opt-in Unix backend in `runtime/src/native_worker.rs` supervises one child per resident model through private bounded IPC. Runtime failure reconciliation releases confirmed lost residency and request reservations. Offline `tests::worker_interruption_faults_and_uncooperative_deadlines_reap_children`, `tests::supervised_worker_exit_releases_model_and_context_and_keeps_other_model` and the historical direct unwind fixture passed.",
       "source_references": [
-        "runtime/src/service.rs"
+        "runtime/src/native_worker.rs"
       ],
       "acceptance_criteria": "Inject crash, preserve daemon/model A",
       "acceptance_subcriteria": {},
       "test_references": [
-        "tests::worker_unwind_fails_its_request_and_releases_admission"
+        "tests::supervised_worker_exit_releases_model_and_context_and_keeps_other_model",
+        "tests::worker_interruption_faults_and_uncooperative_deadlines_reap_children"
       ],
       "qualification_status": "Partial",
       "supported_platforms": [],
       "qualification_scope": "Native hosts",
-      "outstanding_limitations": "Process crash isolation remains unimplemented. Native abort can still terminate the daemon.",
+      "outstanding_limitations": "Real native crash, cross-model, cancellation, package and target-platform acceptance open. Direct mode and parent hardware probes retain their existing boundary.",
       "dependencies": [
         "Worker protocol"
       ],

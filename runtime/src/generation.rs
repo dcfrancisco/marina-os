@@ -8,7 +8,7 @@ use std::sync::{
 };
 
 /// Sampling and context options for one independent generation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GenerationOptions {
     /// Sampling temperature.
     pub temperature: f32,
@@ -92,7 +92,7 @@ impl GenerationRequest {
 }
 
 /// Generation performance measurements.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GenerationStatistics {
     /// Number of prompt tokens.
     pub prompt_tokens: u64,
@@ -128,7 +128,7 @@ pub struct GenerationStatistics {
 }
 
 /// Backend-neutral execution placement for a generation.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ExecutionPlacement {
     /// Selected execution backend, such as `cpu` or `vulkan`.
     pub backend: Option<String>,
@@ -143,7 +143,7 @@ pub struct ExecutionPlacement {
 }
 
 /// Reason a generation reached its successful terminal boundary.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GenerationTermination {
     /// The model emitted an end-of-generation token or stop marker.
     #[default]
