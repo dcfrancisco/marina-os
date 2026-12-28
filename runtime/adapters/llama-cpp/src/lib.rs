@@ -444,15 +444,6 @@ impl ModelRunner for LlamaCppModelRunner {
         }
         let models = self.models.clone();
         let model_id = request.model_id.clone();
-        if let Err(error) = models
-            .lock()
-            .map_err(|_| ModelRunnerError::BackendFailure("model lock poisoned".to_owned()))?
-            .get(&model_id)
-            .ok_or(ModelRunnerError::ModelNotLoaded)
-        {
-            self.generating.store(false, Ordering::SeqCst);
-            return Err(error);
-        }
         {
             let Ok(resident_models) = models.lock() else {
                 self.generating.store(false, Ordering::SeqCst);
@@ -460,6 +451,10 @@ impl ModelRunner for LlamaCppModelRunner {
                     "model lock poisoned".to_owned(),
                 ));
             };
+            if !resident_models.contains_key(&model_id) {
+                self.generating.store(false, Ordering::SeqCst);
+                return Err(ModelRunnerError::ModelNotLoaded);
+            }
             for (resident_id, loaded) in resident_models.iter() {
                 if resident_id != &model_id {
                     if let Err(error) = loaded.model.reset_context() {
@@ -477,107 +472,127 @@ impl ModelRunner for LlamaCppModelRunner {
         let lifecycle_state = self.state.clone();
         let generating = self.generating.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let started = Instant::now();
-            let result = (|| -> Result<GenerationStats, String> {
-                let guard = models
-                    .lock()
-                    .map_err(|_| "model lock poisoned".to_owned())?;
-                let loaded = guard
-                    .get(&model_id)
-                    .ok_or_else(|| "model unloaded".to_owned())?;
-                let first_token = Arc::new(Mutex::new(None));
-                let first_token_for_callback = first_token.clone();
-                let mut callback = |token: &str| {
-                    if worker_cancellation.is_cancelled() {
-                        return false;
-                    }
-                    if let Ok(mut first) = first_token_for_callback.lock() {
-                        if first.is_none() {
-                            *first = Some(Instant::now());
-                        }
-                    }
-                    sender
-                        .send(GenerationEvent::Token(token.to_owned()))
-                        .is_ok()
-                };
-                let grammar = structured_output::compile(request.structured_output.as_ref())?;
-                let (prompt, images) = generation_input(&request);
-                let native_stats = loaded.model.generate_stream_with_grammar_and_images(
-                    &prompt,
-                    request.context_size,
-                    request.max_tokens,
-                    request.temperature,
-                    request.top_p,
-                    request.top_k,
-                    request.seed.unwrap_or(0),
-                    &request.stop_sequences,
-                    grammar.as_deref(),
-                    &images,
-                    &mut callback,
-                    worker_cancellation.as_atomic(),
-                )?;
-                let decode_time = native_stats
-                    .generation_time
-                    .saturating_sub(native_stats.prompt_eval_time);
-                let stats = GenerationStats {
-                    prompt_tokens: Some(native_stats.prompt_tokens),
-                    generated_tokens: native_stats.generated_tokens,
-                    time_to_first_token: first_token
+        let worker = std::thread::Builder::new()
+            .name("talvik-native-generation".to_owned())
+            .spawn(move || {
+                let started = Instant::now();
+                let result = (|| -> Result<GenerationStats, String> {
+                    let guard = models
                         .lock()
-                        .ok()
-                        .and_then(|value| value.map(|time| time.duration_since(started))),
-                    prompt_eval_time: Some(native_stats.prompt_eval_time),
-                    generation_time: Some(native_stats.generation_time),
-                    tokens_per_second: (decode_time.as_secs_f64() > 0.0).then_some(
-                        native_stats.generated_tokens as f64 / decode_time.as_secs_f64(),
-                    ),
-                    termination: match native_stats.termination {
-                        native::NativeGenerationTermination::Stop => GenerationTermination::Stop,
-                        native::NativeGenerationTermination::Length => {
-                            GenerationTermination::Length
-                        }
-                        native::NativeGenerationTermination::ContextLength => {
-                            GenerationTermination::ContextLength
-                        }
-                    },
-                    cache_hit: native_stats.cache_hit,
-                    reused_prompt_tokens: native_stats.reused_prompt_tokens,
-                };
-                Ok(stats)
-            })();
-            // A terminal event is an admission boundary: clients may issue the
-            // next request as soon as they observe it. Release the adapter's
-            // generation slot before making that event observable.
-            generating.store(false, Ordering::SeqCst);
-            if let Ok(mut lifecycle) = lifecycle_state.lock() {
+                        .map_err(|_| "model lock poisoned".to_owned())?;
+                    let loaded = guard
+                        .get(&model_id)
+                        .ok_or_else(|| "model unloaded".to_owned())?;
+                    // The resident model map guard stays outside the unwind
+                    // boundary, so a failed request cannot poison other models.
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let first_token = Arc::new(Mutex::new(None));
+                        let first_token_for_callback = first_token.clone();
+                        let mut callback = |token: &str| {
+                            if worker_cancellation.is_cancelled() {
+                                return false;
+                            }
+                            if let Ok(mut first) = first_token_for_callback.lock() {
+                                if first.is_none() {
+                                    *first = Some(Instant::now());
+                                }
+                            }
+                            sender
+                                .send(GenerationEvent::Token(token.to_owned()))
+                                .is_ok()
+                        };
+                        let grammar =
+                            structured_output::compile(request.structured_output.as_ref())?;
+                        let (prompt, images) = generation_input(&request);
+                        let native_stats = loaded.model.generate_stream_with_grammar_and_images(
+                            &prompt,
+                            request.context_size,
+                            request.max_tokens,
+                            request.temperature,
+                            request.top_p,
+                            request.top_k,
+                            request.seed.unwrap_or(0),
+                            &request.stop_sequences,
+                            grammar.as_deref(),
+                            &images,
+                            &mut callback,
+                            worker_cancellation.as_atomic(),
+                        )?;
+                        let decode_time = native_stats
+                            .generation_time
+                            .saturating_sub(native_stats.prompt_eval_time);
+                        let stats = GenerationStats {
+                            prompt_tokens: Some(native_stats.prompt_tokens),
+                            generated_tokens: native_stats.generated_tokens,
+                            time_to_first_token: first_token
+                                .lock()
+                                .ok()
+                                .and_then(|value| value.map(|time| time.duration_since(started))),
+                            prompt_eval_time: Some(native_stats.prompt_eval_time),
+                            generation_time: Some(native_stats.generation_time),
+                            tokens_per_second: (decode_time.as_secs_f64() > 0.0).then_some(
+                                native_stats.generated_tokens as f64 / decode_time.as_secs_f64(),
+                            ),
+                            termination: match native_stats.termination {
+                                native::NativeGenerationTermination::Stop => {
+                                    GenerationTermination::Stop
+                                }
+                                native::NativeGenerationTermination::Length => {
+                                    GenerationTermination::Length
+                                }
+                                native::NativeGenerationTermination::ContextLength => {
+                                    GenerationTermination::ContextLength
+                                }
+                            },
+                            cache_hit: native_stats.cache_hit,
+                            reused_prompt_tokens: native_stats.reused_prompt_tokens,
+                        };
+                        Ok(stats)
+                    }))
+                    .unwrap_or_else(|_| Err("native generation worker unwound".to_owned()))
+                })();
+                // A terminal event is an admission boundary: clients may issue the
+                // next request as soon as they observe it. Release the adapter's
+                // generation slot before making that event observable.
+                generating.store(false, Ordering::SeqCst);
+                if let Ok(mut lifecycle) = lifecycle_state.lock() {
+                    *lifecycle = ModelState::Ready;
+                }
+                match result {
+                    Ok(stats) if worker_cancellation.is_cancelled() => {
+                        let _ = sender.send(GenerationEvent::Cancelled(stats));
+                    }
+                    Ok(stats) => {
+                        let _ = sender.send(GenerationEvent::Completed(stats));
+                    }
+                    Err(error)
+                        if worker_cancellation.is_cancelled()
+                            || error == "generation cancelled" =>
+                    {
+                        let _ = sender.send(GenerationEvent::Cancelled(GenerationStats {
+                            generation_time: Some(started.elapsed()),
+                            ..GenerationStats::default()
+                        }));
+                    }
+                    Err(error) => {
+                        let error = if error == "prompt exceeds context size" {
+                            ModelRunnerError::InvalidRequest(error)
+                        } else {
+                            ModelRunnerError::BackendFailure(error)
+                        };
+                        let _ = sender.send(GenerationEvent::Error(error));
+                    }
+                }
+            });
+        if let Err(error) = worker {
+            self.generating.store(false, Ordering::SeqCst);
+            if let Ok(mut lifecycle) = self.state.lock() {
                 *lifecycle = ModelState::Ready;
             }
-            match result {
-                Ok(stats) if worker_cancellation.is_cancelled() => {
-                    let _ = sender.send(GenerationEvent::Cancelled(stats));
-                }
-                Ok(stats) => {
-                    let _ = sender.send(GenerationEvent::Completed(stats));
-                }
-                Err(error)
-                    if worker_cancellation.is_cancelled() || error == "generation cancelled" =>
-                {
-                    let _ = sender.send(GenerationEvent::Cancelled(GenerationStats {
-                        generation_time: Some(started.elapsed()),
-                        ..GenerationStats::default()
-                    }));
-                }
-                Err(error) => {
-                    let error = if error == "prompt exceeds context size" {
-                        ModelRunnerError::InvalidRequest(error)
-                    } else {
-                        ModelRunnerError::BackendFailure(error)
-                    };
-                    let _ = sender.send(GenerationEvent::Error(error));
-                }
-            }
-        });
+            return Err(ModelRunnerError::BackendFailure(format!(
+                "could not start native generation worker: {error}"
+            )));
+        }
         Ok(GenerationStream::new(receiver, cancellation))
     }
 

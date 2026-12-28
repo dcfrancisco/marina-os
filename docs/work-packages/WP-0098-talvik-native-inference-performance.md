@@ -360,3 +360,19 @@ A native tool-template probe gates supported tools; the C formatter remains a
 plain-chat fallback. Native schema/history examples are no longer synthesized.
 Model bindings are qualification choices in the client presets, not backend
 branches. Short API probes and full IDE acceptance remain separate evidence.
+
+### Generation worker failure recovery
+
+The direct generation path now distinguishes failure to spawn a worker, a Rust
+unwind, and a queued stream that closes without a terminal event. Admission is
+released only for the matching request owner. An unexpected runtime worker
+unwind attempts one context reset before resuming queued work. A failed reset
+keeps the conservative retained context bound. The native adapter catches
+Rust unwind without poisoning the resident model map and releases its
+generation slot before sending the failure. A dropped stream stops requesting
+tokens instead of allowing the worker to keep producing them.
+
+The deterministic synthetic worker fixture verifies explicit failure, reset
+accounting, and successful subsequent work. Native process termination, aborts,
+segfaults, and forced cancellation still require the supervised process boundary
+in ADR-0026.

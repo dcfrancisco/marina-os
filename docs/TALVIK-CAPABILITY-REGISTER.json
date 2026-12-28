@@ -847,15 +847,19 @@
         "WP-0098"
       ],
       "implementation_status": "partial",
-      "implementation_evidence": "In-process context ownership; native abort can still terminate host",
-      "source_references": [],
+      "implementation_evidence": "In-process context ownership. `runtime/src/service.rs` reports worker unwind and releases its active slot. The native adapter catches Rust worker unwind outside the resident-model lock lifetime. Offline `tests::worker_unwind_fails_its_request_and_releases_admission` passed.",
+      "source_references": [
+        "runtime/src/service.rs"
+      ],
       "acceptance_criteria": "Inject crash, preserve daemon/model A",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "tests::worker_unwind_fails_its_request_and_releases_admission"
+      ],
       "qualification_status": "Partial",
       "supported_platforms": [],
       "qualification_scope": "Native hosts",
-      "outstanding_limitations": "Process crash isolation remains unimplemented",
+      "outstanding_limitations": "Process crash isolation remains unimplemented. Native abort can still terminate the daemon.",
       "dependencies": [
         "Worker protocol"
       ],

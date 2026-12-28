@@ -36,6 +36,18 @@ struct GenerationMemory {
 }
 
 impl GenerationMemory {
+    fn take_active(&mut self, cancellation: &Arc<AtomicBool>) -> Option<ActiveGeneration> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(&active.cancellation, cancellation))
+        {
+            self.active.take()
+        } else {
+            None
+        }
+    }
+
     fn model_context_bound(&self, id: &str) -> u64 {
         let retained = self.retained_contexts.get(id).copied().unwrap_or(0);
         let active = self
@@ -344,16 +356,14 @@ impl MarinaRuntime {
         }
     }
 
-    fn finish_generation(&self, cancellation: &Arc<AtomicBool>) {
+    fn finish_generation(&self, cancellation: &Arc<AtomicBool>, retain_context: bool) {
         if let Ok(mut memory) = self.generation_memory.lock() {
-            if memory
-                .active
-                .as_ref()
-                .is_some_and(|active| Arc::ptr_eq(&active.cancellation, cancellation))
-            {
-                if let Some(active) = memory.active.take() {
+            if let Some(active) = memory.take_active(cancellation) {
+                if retain_context {
                     let retained = memory.retained_contexts.entry(active.model_id).or_default();
                     *retained = (*retained).max(active.context_bytes);
+                } else {
+                    memory.retained_contexts.remove(&active.model_id);
                 }
             }
         }
@@ -735,7 +745,15 @@ impl MarinaRuntime {
                             }
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            let _ = queued_sender.send(GenerationMessage::Failed(
+                                RuntimeError::ModelLifecycle(
+                                    "queued generation worker exited without a terminal event"
+                                        .to_owned(),
+                                ),
+                            ));
+                            break;
+                        }
                     }
                 });
             }
@@ -2416,109 +2434,142 @@ impl RuntimeService for MarinaRuntime {
         let backends = self.backends.clone();
         let runtime = self.clone();
         let generation_id_for_worker = generation_id.clone();
-        thread::spawn(move || {
-            let started = Instant::now();
-            bus.publish(&RuntimeEvent::GenerationStarted(request.request_id.clone()));
-            let backend_request = crate::backends::GenerationRequest {
-                request_id: request.request_id.clone(),
-                model_id: request.model_id.clone(),
-                input: request.prompt.clone(),
-                content: request.content.clone(),
-                options: request.options.clone(),
-                structured_output: request.structured_output.clone(),
-            };
-            let mut generated = String::new();
-            let mut generated_tokens = 0_u64;
-            let mut first = true;
-            let result = backends.generate_streaming(
-                &backend_request,
-                &mut |token| {
-                    if cancel_for_worker.load(Ordering::SeqCst) {
-                        return false;
-                    }
-                    if first {
-                        bus.publish(&RuntimeEvent::FirstToken(request.request_id.clone()));
-                        first = false;
-                    }
-                    generated.push_str(token);
-                    generated_tokens += 1;
-                    let _ = sender.send(GenerationMessage::Token(token.to_owned()));
-                    bus.publish(&RuntimeEvent::TokenGenerated(request.request_id.clone()));
-                    true
-                },
-                &cancel_for_worker,
-            );
-            if cancel_for_worker.load(Ordering::SeqCst)
-                || result
-                    .as_ref()
-                    .is_err_and(|error| error.to_string().contains("cancelled"))
-            {
-                let latency_ms = started.elapsed().as_millis();
-                let statistics = GenerationStatistics {
-                    generated_tokens,
-                    tokens_per_second: if latency_ms == 0 {
-                        generated_tokens as f64
-                    } else {
-                        generated_tokens as f64 / (latency_ms as f64 / 1000.0)
-                    },
-                    latency_ms,
-                    inference_time_ms: latency_ms,
-                    metrics_known: true,
-                    ..GenerationStatistics::default()
-                };
-                runtime.finish_generation(&cancel_for_worker);
-                let _ = sender.send(GenerationMessage::Cancelled(GenerationResult {
+        let worker = thread::Builder::new()
+            .name("talvik-generation".to_owned())
+            .spawn(move || {
+                let started = Instant::now();
+                bus.publish(&RuntimeEvent::GenerationStarted(request.request_id.clone()));
+                let backend_request = crate::backends::GenerationRequest {
                     request_id: request.request_id.clone(),
-                    generation_id: generation_id_for_worker.clone(),
-                    text: generated,
-                    statistics,
+                    model_id: request.model_id.clone(),
+                    input: request.prompt.clone(),
+                    content: request.content.clone(),
+                    options: request.options.clone(),
+                    structured_output: request.structured_output.clone(),
+                };
+                let mut generated = String::new();
+                let mut generated_tokens = 0_u64;
+                let mut first = true;
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    backends.generate_streaming(
+                        &backend_request,
+                        &mut |token| {
+                            if cancel_for_worker.load(Ordering::SeqCst) {
+                                return false;
+                            }
+                            if first {
+                                bus.publish(&RuntimeEvent::FirstToken(request.request_id.clone()));
+                                first = false;
+                            }
+                            generated.push_str(token);
+                            generated_tokens += 1;
+                            if sender
+                                .send(GenerationMessage::Token(token.to_owned()))
+                                .is_err()
+                            {
+                                cancel_for_worker.store(true, Ordering::SeqCst);
+                                return false;
+                            }
+                            bus.publish(&RuntimeEvent::TokenGenerated(request.request_id.clone()));
+                            true
+                        },
+                        &cancel_for_worker,
+                    )
                 }));
-                bus.publish(&RuntimeEvent::GenerationCancelled(
-                    request.request_id.clone(),
-                ));
-                runtime.start_next_queued();
-                return;
-            }
-            let statistics = match result {
-                Ok(statistics) => statistics,
-                Err(error) => {
-                    let message = error.to_string();
-                    runtime.finish_generation(&cancel_for_worker);
-                    let _ = sender.send(GenerationMessage::Failed(error));
+                let Ok(result) = result else {
+                    let reset = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backends.reset_context(&request.model_id)
+                    }))
+                    .is_ok_and(|reset| reset.is_ok());
+                    runtime.finish_generation(&cancel_for_worker, !reset);
+                    let message =
+                        "generation worker unwound before completing the request".to_owned();
+                    let _ = sender.send(GenerationMessage::Failed(RuntimeError::NativeBackend(
+                        message.clone(),
+                    )));
                     bus.publish(&RuntimeEvent::GenerationFailed(message));
                     runtime.start_next_queued();
                     return;
+                };
+                if cancel_for_worker.load(Ordering::SeqCst)
+                    || result
+                        .as_ref()
+                        .is_err_and(|error| error.to_string().contains("cancelled"))
+                {
+                    let latency_ms = started.elapsed().as_millis();
+                    let statistics = GenerationStatistics {
+                        generated_tokens,
+                        tokens_per_second: if latency_ms == 0 {
+                            generated_tokens as f64
+                        } else {
+                            generated_tokens as f64 / (latency_ms as f64 / 1000.0)
+                        },
+                        latency_ms,
+                        inference_time_ms: latency_ms,
+                        metrics_known: true,
+                        ..GenerationStatistics::default()
+                    };
+                    runtime.finish_generation(&cancel_for_worker, true);
+                    let _ = sender.send(GenerationMessage::Cancelled(GenerationResult {
+                        request_id: request.request_id.clone(),
+                        generation_id: generation_id_for_worker.clone(),
+                        text: generated,
+                        statistics,
+                    }));
+                    bus.publish(&RuntimeEvent::GenerationCancelled(
+                        request.request_id.clone(),
+                    ));
+                    runtime.start_next_queued();
+                    return;
                 }
-            };
-            let latency_ms = started.elapsed().as_millis();
-            let statistics = GenerationStatistics {
-                prompt_tokens: statistics.prompt_tokens,
-                generated_tokens: statistics.generated_tokens,
-                tokens_per_second: statistics.tokens_per_second,
-                latency_ms,
-                inference_time_ms: statistics.inference_time_ms,
-                backend_inference_time_ms: statistics.backend_inference_time_ms,
-                time_to_first_token_ms: statistics.time_to_first_token_ms,
-                prompt_evaluation_time_ms: statistics.prompt_evaluation_time_ms,
-                generation_time_ms: statistics.generation_time_ms,
-                context_tokens: statistics.context_tokens,
-                metrics_known: statistics.metrics_known,
-                termination: statistics.termination,
-                cache_hit: statistics.cache_hit,
-                reused_prompt_tokens: statistics.reused_prompt_tokens,
-                execution: statistics.execution,
-            };
-            let result = GenerationResult {
-                request_id: request.request_id.clone(),
-                generation_id: generation_id_for_worker,
-                text: generated,
-                statistics,
-            };
-            runtime.finish_generation(&cancel_for_worker);
-            let _ = sender.send(GenerationMessage::Completed(result));
-            bus.publish(&RuntimeEvent::GenerationCompleted(request.request_id));
-            runtime.start_next_queued();
-        });
+                let statistics = match result {
+                    Ok(statistics) => statistics,
+                    Err(error) => {
+                        let message = error.to_string();
+                        runtime.finish_generation(&cancel_for_worker, true);
+                        let _ = sender.send(GenerationMessage::Failed(error));
+                        bus.publish(&RuntimeEvent::GenerationFailed(message));
+                        runtime.start_next_queued();
+                        return;
+                    }
+                };
+                let latency_ms = started.elapsed().as_millis();
+                let statistics = GenerationStatistics {
+                    prompt_tokens: statistics.prompt_tokens,
+                    generated_tokens: statistics.generated_tokens,
+                    tokens_per_second: statistics.tokens_per_second,
+                    latency_ms,
+                    inference_time_ms: statistics.inference_time_ms,
+                    backend_inference_time_ms: statistics.backend_inference_time_ms,
+                    time_to_first_token_ms: statistics.time_to_first_token_ms,
+                    prompt_evaluation_time_ms: statistics.prompt_evaluation_time_ms,
+                    generation_time_ms: statistics.generation_time_ms,
+                    context_tokens: statistics.context_tokens,
+                    metrics_known: statistics.metrics_known,
+                    termination: statistics.termination,
+                    cache_hit: statistics.cache_hit,
+                    reused_prompt_tokens: statistics.reused_prompt_tokens,
+                    execution: statistics.execution,
+                };
+                let result = GenerationResult {
+                    request_id: request.request_id.clone(),
+                    generation_id: generation_id_for_worker,
+                    text: generated,
+                    statistics,
+                };
+                runtime.finish_generation(&cancel_for_worker, true);
+                let _ = sender.send(GenerationMessage::Completed(result));
+                bus.publish(&RuntimeEvent::GenerationCompleted(request.request_id));
+                runtime.start_next_queued();
+            });
+        if let Err(error) = worker {
+            if let Ok(mut memory) = self.generation_memory.lock() {
+                memory.take_active(&cancellation);
+            }
+            return Err(RuntimeError::ModelLifecycle(format!(
+                "could not start generation worker: {error}"
+            )));
+        }
         Ok(GenerationStream::new(receiver, cancellation))
     }
 
@@ -4505,5 +4556,114 @@ mod tests {
         runtime.model_unload("beta").expect("unload beta");
         assert_eq!(runtime.snapshot().loaded_models, Vec::<String>::new());
         std::fs::remove_dir_all(root).expect("remove test data");
+    }
+
+    use crate::backends::{Backend, BackendDescriptor, BackendHealth, LoadedModel, StreamChunk};
+    use oid_shared::RuntimeError;
+
+    struct FailingWorker;
+    impl Backend for FailingWorker {
+        fn descriptor(&self) -> BackendDescriptor {
+            MockBackend.descriptor()
+        }
+        fn initialize(&self) -> Result<(), RuntimeError> {
+            Ok(())
+        }
+        fn shutdown(&self) -> Result<(), RuntimeError> {
+            Ok(())
+        }
+        fn health(&self) -> BackendHealth {
+            BackendHealth::Healthy
+        }
+        fn list_models(&self) -> Result<Vec<String>, RuntimeError> {
+            Ok(Vec::new())
+        }
+        fn load_model(&self, model: &ModelMetadata) -> Result<LoadedModel, RuntimeError> {
+            MockBackend.load_model(model)
+        }
+        fn unload_model(&self, _id: &str) -> Result<(), RuntimeError> {
+            Ok(())
+        }
+        fn reset_context(&self, _id: &str) -> Result<(), RuntimeError> {
+            Ok(())
+        }
+        fn cancel_generation(&self, id: &str) -> Result<(), RuntimeError> {
+            MockBackend.cancel_generation(id)
+        }
+        fn embeddings(
+            &self,
+            request: &crate::backends::EmbeddingsRequest,
+        ) -> Result<crate::backends::EmbeddingsResult, RuntimeError> {
+            MockBackend.embeddings(request)
+        }
+        fn tool_support(&self, id: &str) -> crate::backends::ToolSupport {
+            MockBackend.tool_support(id)
+        }
+        fn generate_stream(
+            &self,
+            request: &crate::backends::GenerationRequest,
+        ) -> Result<Vec<StreamChunk>, RuntimeError> {
+            assert_ne!(request.request_id, "fault", "synthetic worker unwind");
+            MockBackend.generate_stream(request)
+        }
+    }
+    #[test]
+    fn worker_unwind_fails_its_request_and_releases_admission() {
+        let runtime = MarinaRuntime::start_with_backend_and_hardware(
+            RuntimeConfig {
+                model_directory: Some(temporary_root("worker-fault")),
+                ..RuntimeConfig::default()
+            },
+            EventBus::new(),
+            Box::new(FailingWorker),
+            HardwareService::from_snapshot(HardwareSnapshot {
+                available_ram_bytes: Some(4 * 1_073_741_824),
+                ..HardwareSnapshot::default()
+            }),
+        );
+        runtime
+            .models
+            .register(ModelMetadata {
+                id: "worker-fixture".to_owned(),
+                name: "worker-fixture".to_owned(),
+                family: "fixture".to_owned(),
+                backend: "mock".to_owned(),
+                quantization: "fixture".to_owned(),
+                context_window: 4096,
+                memory_requirement_mb: 1,
+                capabilities: Vec::new(),
+                status: ModelStatus::Registered,
+                checksum: None,
+                location: "unused.gguf".to_owned(),
+                vision_projector_location: None,
+            })
+            .unwrap();
+        let request = |id: &str| GenerationRequest {
+            request_id: id.to_owned(),
+            model_id: "worker-fixture".to_owned(),
+            prompt: "synthetic".to_owned(),
+            content: Vec::new(),
+            options: GenerationOptions::default(),
+            structured_output: None,
+        };
+        let stream = runtime.generate(request("fault")).unwrap();
+        assert!(matches!(
+            stream.recv_timeout(Duration::from_secs(2)).unwrap(),
+            GenerationMessage::Failed(RuntimeError::NativeBackend(message)) if message.contains("unwound")
+        ));
+        {
+            let memory = runtime.generation_memory.lock().unwrap();
+            assert!(memory.active.is_none());
+            assert_eq!(memory.model_context_bound("worker-fixture"), 0);
+        }
+        let next = runtime.generate(request("next")).unwrap();
+        assert!(matches!(
+            next.recv_timeout(Duration::from_secs(2)),
+            Ok(GenerationMessage::Token(_))
+        ));
+        assert!(matches!(
+            next.recv_timeout(Duration::from_secs(2)),
+            Ok(GenerationMessage::Completed(_))
+        ));
     }
 }
