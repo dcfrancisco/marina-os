@@ -69,6 +69,34 @@ impl Default for LlamaCppModelRunner {
 }
 
 impl LlamaCppModelRunner {
+    /// Inspect a resident model's embedding token count without creating a context.
+    ///
+    /// # Errors
+    /// Returns an error for an unsupported mode, invalid input or unavailable model.
+    pub fn embedding_token_count(
+        &self,
+        model_id: &ModelId,
+        text: &str,
+        context_size: u32,
+    ) -> Result<u32, ModelRunnerError> {
+        let models = self
+            .models
+            .lock()
+            .map_err(|_| ModelRunnerError::BackendFailure("model lock poisoned".to_owned()))?;
+        let loaded = models
+            .get(model_id)
+            .ok_or(ModelRunnerError::ModelNotLoaded)?;
+        if !loaded.model.profile().embedding {
+            return Err(ModelRunnerError::NotImplemented(
+                "embedding mode for the loaded model and placement; pooled and encoder modes require CPU placement".to_owned()
+            ));
+        }
+        loaded
+            .model
+            .embedding_token_count(text, context_size)
+            .map_err(ModelRunnerError::InvalidRequest)
+    }
+
     /// Construct an uninitialized runner.
     #[must_use]
     pub fn new() -> Self {

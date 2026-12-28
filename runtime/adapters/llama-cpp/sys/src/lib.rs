@@ -323,6 +323,8 @@ mod ffi {
         pub fn ggml_backend_dev_backend_reg(device: *mut c_void) -> *mut c_void;
         pub fn ggml_backend_reg_name(registry: *mut c_void) -> *const c_char;
         pub fn llama_get_embeddings(ctx: *mut c_void) -> *const f32;
+        pub fn llama_get_embeddings_seq(ctx: *mut c_void, sequence: i32) -> *const f32;
+        pub fn llama_encode(ctx: *mut c_void, batch: Batch) -> i32;
         pub fn llama_chat_apply_template(
             template: *const c_char,
             chat: *const ChatMessage,
@@ -748,6 +750,8 @@ pub struct NativeModel {
     #[cfg(native_llama_cpp)]
     execution: oid_model_runner::execution_config::ExecutionSettings,
     profile: oid_model_runner::ModelProfile,
+    #[cfg(native_llama_cpp)]
+    embedding_mode: Option<EmbeddingMode>,
     #[cfg(native_llama_cpp)]
     context: Mutex<Option<PersistentContext>>,
     #[cfg(native_mtmd)]
@@ -1415,16 +1419,12 @@ impl NativeModel {
         }
         #[cfg(native_llama_cpp)]
         unsafe {
-            let mut tokens = self.tokenize(text)?;
-            if tokens.is_empty() {
-                return Err("embedding input produced no tokens".to_owned());
-            }
-            let token_count = i32::try_from(tokens.len())
-                .map_err(|_| "embedding input is too large".to_owned())?;
-            let context_limit = context_size.min(self.profile.context_length).min(512);
-            if token_count.unsigned_abs() > context_limit {
-                return Err(format!("embedding input exceeds {context_limit} tokens"));
-            }
+            let mode = self
+                .embedding_mode
+                .ok_or("unsupported native embedding route")?;
+            let mut tokens = self.embedding_input(text, context_size)?;
+            let token_count =
+                i32::try_from(tokens.len()).map_err(|_| "embedding input is too large")?;
             let dimension = usize::try_from(ffi::llama_model_n_embd_out(self.pointer.cast_const()))
                 .map_err(|_| "llama.cpp returned an invalid embedding dimension".to_owned())?;
             if dimension == 0 {
@@ -1434,7 +1434,7 @@ impl NativeModel {
             params.n_ctx = token_count.unsigned_abs();
             params.n_batch = params.n_ctx;
             params.n_ubatch = params.n_batch;
-            params.pooling_type = 0; // LLAMA_POOLING_TYPE_NONE
+            params.pooling_type = mode.pooling;
             params.embeddings = true;
             let threads = i32::try_from(self.execution.workers.threads).unwrap_or(i32::MAX);
             params.n_threads = threads;
@@ -1443,16 +1443,23 @@ impl NativeModel {
             if context.is_null() {
                 return Err("llama.cpp could not create an embedding context".to_owned());
             }
-            let result = ffi::llama_decode(
-                context,
-                ffi::llama_batch_get_one(tokens.as_mut_ptr(), token_count),
-            );
+            let batch = ffi::llama_batch_get_one(tokens.as_mut_ptr(), token_count);
+            let result = if mode.encode {
+                ffi::llama_encode(context, batch)
+            } else {
+                ffi::llama_decode(context, batch)
+            };
             if result != 0 {
                 ffi::llama_free(context);
-                return Err(format!("llama.cpp embedding decode failed: {result}"));
+                let operation = if mode.encode { "encode" } else { "decode" };
+                return Err(format!("llama.cpp embedding {operation} failed: {result}"));
             }
-            // Preserve the original unpooled output selection.
-            let values = ffi::llama_get_embeddings(context);
+            let values = if mode.pooling == 0 {
+                // Preserve the original unpooled output selection.
+                ffi::llama_get_embeddings(context)
+            } else {
+                ffi::llama_get_embeddings_seq(context, 0)
+            };
             if values.is_null() {
                 ffi::llama_free(context);
                 return Err("llama.cpp did not return an embedding vector".to_owned());
@@ -1469,6 +1476,39 @@ impl NativeModel {
             let _ = (text, context_size);
             Err("native llama.cpp is unavailable".to_owned())
         }
+    }
+
+    /// Token count for a supported embedding request before allocating context.
+    ///
+    /// # Errors
+    /// Returns an error when the mode or input cannot be admitted.
+    pub fn embedding_token_count(&self, text: &str, context_size: u32) -> Result<u32, String> {
+        #[cfg(native_llama_cpp)]
+        {
+            if self.embedding_mode.is_none() {
+                return Err("embedding mode unavailable on this model and device; pooled and encoder modes require CPU placement".to_owned());
+            }
+            u32::try_from(self.embedding_input(text, context_size)?.len())
+                .map_err(|_| "embedding input is too large".to_owned())
+        }
+        #[cfg(not(native_llama_cpp))]
+        {
+            let _ = (text, context_size);
+            Err("native llama.cpp is unavailable".to_owned())
+        }
+    }
+
+    #[cfg(native_llama_cpp)]
+    fn embedding_input(&self, text: &str, context_size: u32) -> Result<Vec<i32>, String> {
+        let tokens = self.tokenize(text)?;
+        let limit = context_size.min(self.profile.context_length).min(512);
+        if tokens.is_empty() {
+            return Err("embedding input produced no tokens".to_owned());
+        }
+        if tokens.len() > limit as usize {
+            return Err(format!("embedding input exceeds {limit} tokens"));
+        }
+        Ok(tokens)
     }
 
     #[cfg(native_llama_cpp)]
@@ -2406,17 +2446,31 @@ mod tests {
 
     #[test]
     fn legacy_embedding_support_requires_an_unpooled_decoder() {
-        assert!(super::supports_legacy_embedding(true, false, None));
-        assert!(super::supports_legacy_embedding(true, false, Some("0")));
+        assert!(super::embedding_mode(true, false, None, false).is_some());
+        assert!(super::embedding_mode(true, false, Some("0"), false).is_some());
         for pooling in ["1", "2", "3", "4", "unknown"] {
-            assert!(!super::supports_legacy_embedding(
-                true,
-                false,
-                Some(pooling)
-            ));
+            assert!(super::embedding_mode(true, false, Some(pooling), false).is_none());
         }
-        assert!(!super::supports_legacy_embedding(false, true, None));
-        assert!(!super::supports_legacy_embedding(true, true, None));
+        assert!(super::embedding_mode(false, true, None, true).is_none());
+        assert!(super::embedding_mode(true, true, None, true).is_none());
+    }
+
+    #[test]
+    fn embedding_modes_route_declared_mean_cls_and_last_to_the_correct_engine() {
+        use super::{embedding_mode, EmbeddingMode};
+        for (declared, pooling) in [("1", 1), ("2", 2), ("3", 3)] {
+            for encode in [false, true] {
+                assert_eq!(
+                    embedding_mode(!encode, encode, Some(declared), true),
+                    Some(EmbeddingMode { encode, pooling })
+                );
+            }
+            assert!(embedding_mode(true, true, Some(declared), true).is_none());
+        }
+        for invalid in [None, Some("0"), Some("4"), Some("CLS")] {
+            assert!(embedding_mode(false, true, invalid, true).is_none());
+        }
+        assert!(embedding_mode(true, false, Some("4"), true).is_none());
     }
 
     #[cfg(native_llama_cpp)]
@@ -2435,6 +2489,43 @@ mod tests {
         assert!(vector.iter().any(|value| *value != 0.0));
         assert!(model
             .embedding("embedding input exceeds context", 1)
+            .is_err());
+        drop(model);
+        super::shutdown();
+    }
+
+    #[cfg(native_llama_cpp)]
+    #[test]
+    #[ignore = "requires a verified local pooled or encoder GGUF and expected dimension"]
+    fn declared_embedding_mode_returns_expected_native_width() {
+        let path = std::env::var("TALVIK_TEST_POOLED_GGUF").expect("local GGUF fixture");
+        let expected_width = std::env::var("TALVIK_TEST_EMBEDDING_DIM")
+            .expect("documented output width")
+            .parse::<usize>()
+            .expect("numeric width");
+        let expected_pooling = std::env::var("TALVIK_TEST_POOLING")
+            .expect("documented pooling")
+            .parse::<i32>()
+            .expect("numeric pooling");
+        let encode = std::env::var("TALVIK_TEST_ENCODER").as_deref() == Ok("1");
+        super::initialize().unwrap();
+        let model = super::load_model(&path, None, super::cpu_load_options()).unwrap();
+        assert!(model.profile().embedding);
+        assert_eq!(
+            model.embedding_mode,
+            Some(super::EmbeddingMode {
+                encode,
+                pooling: expected_pooling
+            })
+        );
+        let vector = model
+            .embedding("finite pooled embedding fixture", 128)
+            .unwrap();
+        assert_eq!(vector.len(), expected_width);
+        assert!(vector.iter().all(|value| value.is_finite()));
+        assert!(vector.iter().any(|value| *value != 0.0));
+        assert!(model
+            .embedding("bounded pooled embedding input", 1)
             .is_err());
         drop(model);
         super::shutdown();
@@ -3625,7 +3716,11 @@ fn inspect_experts(pointer: *const c_void, architecture: &str) -> oid_model_runn
 }
 
 #[cfg(native_llama_cpp)]
-fn inspect_loaded_profile(pointer: *const c_void, vision: bool) -> oid_model_runner::ModelProfile {
+fn inspect_loaded_profile(
+    pointer: *const c_void,
+    vision: bool,
+    cpu: bool,
+) -> (oid_model_runner::ModelProfile, Option<EmbeddingMode>) {
     use oid_model_runner::{CacheStrategy, ModelProfile};
     let architecture =
         model_metadata(pointer, c"general.architecture").unwrap_or_else(|| "unknown".to_owned());
@@ -3695,36 +3790,66 @@ fn inspect_loaded_profile(pointer: *const c_void, vision: bool) -> oid_model_run
         .ok()
         .and_then(|key| model_metadata(pointer, &key));
     let has_encoder = unsafe { ffi::llama_model_has_encoder(pointer) };
-    ModelProfile {
-        architecture,
-        experts,
-        context_length: u32::try_from(unsafe { ffi::llama_model_n_ctx_train(pointer) })
-            .unwrap_or(0),
-        completion,
-        chat: completion && rendered.is_some(),
-        embedding: supports_legacy_embedding(completion, has_encoder, pooling.as_deref()),
-        embedding_declared: pooling.is_some(),
-        vision,
-        cache: if recurrent {
-            CacheStrategy::Recurrent
-        } else if completion {
-            CacheStrategy::Attention
-        } else {
-            CacheStrategy::Disabled
+    let mode = embedding_mode(completion, has_encoder, pooling.as_deref(), cpu)
+        .filter(|_| unsafe { ffi::llama_model_n_embd_out(pointer) > 0 });
+    (
+        ModelProfile {
+            architecture,
+            experts,
+            context_length: u32::try_from(unsafe { ffi::llama_model_n_ctx_train(pointer) })
+                .unwrap_or(0),
+            completion,
+            chat: completion && rendered.is_some(),
+            embedding: mode.is_some(),
+            embedding_declared: pooling.is_some(),
+            vision,
+            cache: if recurrent {
+                CacheStrategy::Recurrent
+            } else if completion {
+                CacheStrategy::Attention
+            } else {
+                CacheStrategy::Disabled
+            },
+            tokenizer_adds_bos: unsafe { ffi::llama_vocab_get_add_bos(vocab) },
+            tools_declared,
+            tool_format: tool_format
+                .filter(|_| completion && rendered.is_some() && tool_template_supported),
+            reasoning_format,
+            thinking_control,
+            reasoning_prefilled: rendered.is_some_and(|text| text.trim_end().ends_with("<think>")),
         },
-        tokenizer_adds_bos: unsafe { ffi::llama_vocab_get_add_bos(vocab) },
-        tools_declared,
-        tool_format: tool_format
-            .filter(|_| completion && rendered.is_some() && tool_template_supported),
-        reasoning_format,
-        thinking_control,
-        reasoning_prefilled: rendered.is_some_and(|text| text.trim_end().ends_with("<think>")),
-    }
+        mode,
+    )
 }
 
 #[cfg(any(native_llama_cpp, test))]
-fn supports_legacy_embedding(has_decoder: bool, has_encoder: bool, pooling: Option<&str>) -> bool {
-    has_decoder && !has_encoder && matches!(pooling, None | Some("0"))
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct EmbeddingMode {
+    encode: bool,
+    pooling: i32,
+}
+
+#[cfg(any(native_llama_cpp, test))]
+fn embedding_mode(
+    decoder: bool,
+    encoder: bool,
+    pooling: Option<&str>,
+    cpu: bool,
+) -> Option<EmbeddingMode> {
+    if decoder == encoder {
+        return None;
+    }
+    let pooling = match pooling {
+        None | Some("0") if decoder => 0,
+        Some("1") if cpu => 1,
+        Some("2") if cpu => 2,
+        Some("3") if cpu => 3,
+        _ => return None,
+    };
+    Some(EmbeddingMode {
+        encode: encoder,
+        pooling,
+    })
 }
 
 impl Drop for NativeModel {
@@ -3926,10 +4051,15 @@ pub fn load_model_guarded(
         let vision = mtmd.is_some();
         #[cfg(not(native_mtmd))]
         let vision = false;
-        let profile = inspect_loaded_profile(pointer.cast_const(), vision);
+        let (profile, embedding_mode) = inspect_loaded_profile(
+            pointer.cast_const(),
+            vision,
+            options.gpu_layers == 0 || options.backend == NativeBackend::Cpu,
+        );
         Ok(NativeModel {
             execution,
             profile,
+            embedding_mode,
             context: Mutex::new(None),
             #[cfg(native_mtmd)]
             mtmd,

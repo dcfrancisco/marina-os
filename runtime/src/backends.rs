@@ -272,6 +272,16 @@ pub trait Backend: Send + Sync {
     ///
     /// Returns an error when the backend cannot service embeddings.
     fn embeddings(&self, request: &EmbeddingsRequest) -> Result<EmbeddingsResult, RuntimeError>;
+    /// Return token demand when the backend supports local embedding admission.
+    ///
+    /// # Errors
+    /// Returns an error if the model mode or input is unsupported.
+    fn embedding_token_count(
+        &self,
+        _request: &EmbeddingsRequest,
+    ) -> Result<Option<u32>, RuntimeError> {
+        Ok(None)
+    }
     /// Inspect a resident model without loading or switching it.
     fn model_profile(&self, _model_id: &str) -> Option<oid_model_runner::ModelProfile> {
         None
@@ -643,6 +653,22 @@ impl BackendManager {
             .get(id)
             .ok_or_else(|| RuntimeError::BackendNotFound(id.to_owned()))?
             .embeddings(request)
+    }
+
+    pub(crate) fn embedding_token_count(
+        &self,
+        request: &EmbeddingsRequest,
+    ) -> Result<Option<u32>, RuntimeError> {
+        let state = self.lock_state()?;
+        let id = state
+            .active
+            .as_deref()
+            .ok_or_else(|| RuntimeError::BackendNotEnabled("<active>".to_owned()))?;
+        state
+            .backends
+            .get(id)
+            .ok_or_else(|| RuntimeError::BackendNotFound(id.to_owned()))?
+            .embedding_token_count(request)
     }
 
     /// Inspect a resident model through the active adapter; never loads weights.

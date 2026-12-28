@@ -406,6 +406,20 @@ impl Backend for LlamaCppAdapter {
             .map_err(|error| RuntimeError::NativeBackend(error.to_string()))?;
         Ok(crate::backends::EmbeddingsResult { values })
     }
+    fn embedding_token_count(
+        &self,
+        request: &crate::backends::EmbeddingsRequest,
+    ) -> Result<Option<u32>, RuntimeError> {
+        use oid_model_runner::ModelRunnerError;
+        let id = ModelId::new(request.model_id.clone())
+            .map_err(|error| RuntimeError::InvalidModel(error.to_string()))?;
+        self.runner.embedding_token_count(&id, &request.input, 4096).map(Some).map_err(|error| match error {
+            ModelRunnerError::InvalidRequest(message) => RuntimeError::InvalidRequest(message),
+            ModelRunnerError::NotImplemented(_) => RuntimeError::NotImplemented("embedding mode for the selected model and placement; pooled and encoder modes require CPU placement"),
+            ModelRunnerError::ModelNotLoaded => RuntimeError::ModelNotFound(request.model_id.clone()),
+            error => RuntimeError::NativeBackend(error.to_string()),
+        })
+    }
     fn model_profile(&self, model_id: &str) -> Option<oid_model_runner::ModelProfile> {
         let id = oid_model_runner::ModelId::new(model_id.to_owned()).ok()?;
         self.runner.model_profile(&id).ok().flatten()

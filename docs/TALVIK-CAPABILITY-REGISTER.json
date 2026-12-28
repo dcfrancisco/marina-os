@@ -1278,16 +1278,20 @@
         "WP-0108",
         "WP-0109"
       ],
-      "implementation_status": "planned",
-      "implementation_evidence": "Open; legacy restoration handles unpooled execution",
-      "source_references": [],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. `runtime/adapters/llama-cpp/sys/src/lib.rs` implements model-declared mean, CLS and last-token sequence embeddings on CPU. Offline `tests::embedding_modes_route_declared_mean_cls_and_last_to_the_correct_engine` passed. Native and SDK qualification remain open.",
+      "source_references": [
+        "runtime/adapters/llama-cpp/sys/src/lib.rs"
+      ],
       "acceptance_criteria": "A supported pooling mode returns finite sequence vectors of the expected shape through the native adapter and claimed client routes; unsupported modes fail explicitly",
       "acceptance_subcriteria": {},
-      "test_references": [],
+      "test_references": [
+        "tests::embedding_modes_route_declared_mean_cls_and_last_to_the_correct_engine"
+      ],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Open; legacy restoration handles unpooled execution",
+      "outstanding_limitations": "Partial. `runtime/adapters/llama-cpp/sys/src/lib.rs` implements model-declared mean, CLS and last-token sequence embeddings on CPU. Offline `tests::embedding_modes_route_declared_mean_cls_and_last_to_the_correct_engine` passed. Native and SDK qualification remain open.",
       "dependencies": [],
       "approved_change": null
     },
@@ -1303,16 +1307,18 @@
         "WP-0108",
         "WP-0109"
       ],
-      "implementation_status": "planned",
-      "implementation_evidence": "Open; legacy restoration uses decoder-only execution",
-      "source_references": [],
+      "implementation_status": "partial",
+      "implementation_evidence": "Partial. `runtime/adapters/llama-cpp/sys/src/lib.rs` uses the pinned native encode operation only for an encoder-only model declaring supported pooling. Model-aware token admission is applied on CPU. Native and SDK qualification remain open.",
+      "source_references": [
+        "runtime/adapters/llama-cpp/sys/src/lib.rs"
+      ],
       "acceptance_criteria": "An approved encoder fixture returns finite vectors through its native encode path and claimed client routes, with model-aware admission and explicit unsupported-mode errors",
       "acceptance_subcriteria": {},
       "test_references": [],
       "qualification_status": "Open; consult the owning work package for scoped evidence",
       "supported_platforms": [],
       "qualification_scope": "See owning work package; platform support is not inferred",
-      "outstanding_limitations": "Open; legacy restoration uses decoder-only execution",
+      "outstanding_limitations": "Partial. `runtime/adapters/llama-cpp/sys/src/lib.rs` uses the pinned native encode operation only for an encoder-only model declaring supported pooling. Model-aware token admission is applied on CPU. Native and SDK qualification remain open.",
       "dependencies": [],
       "approved_change": null
     },

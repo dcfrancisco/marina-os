@@ -90,8 +90,8 @@ obligations to the matrix.
 
 | ID | Capability | Current status | Requirement and owner | Acceptance evidence |
 | --- | --- | --- | --- | --- |
-| CAP-051 | Model-declared pooled embeddings | Open; legacy restoration handles unpooled execution | ADR-0011, ADR-0031 and ADR-0032; WP-0108/WP-0109 | A supported pooling mode returns finite sequence vectors of the expected shape through the native adapter and claimed client routes; unsupported modes fail explicitly |
-| CAP-052 | Encoder-model embeddings | Open; legacy restoration uses decoder-only execution | ADR-0011, ADR-0031 and ADR-0032; WP-0108/WP-0109 | An approved encoder fixture returns finite vectors through its native encode path and claimed client routes, with model-aware admission and explicit unsupported-mode errors |
+| CAP-051 | Model-declared pooled embeddings | Partial. `runtime/adapters/llama-cpp/sys/src/lib.rs` implements model-declared mean, CLS and last-token sequence embeddings on CPU. Offline `tests::embedding_modes_route_declared_mean_cls_and_last_to_the_correct_engine` passed. Native and SDK qualification remain open. | ADR-0011, ADR-0031 and ADR-0032; WP-0108/WP-0109 | A supported pooling mode returns finite sequence vectors of the expected shape through the native adapter and claimed client routes; unsupported modes fail explicitly |
+| CAP-052 | Encoder-model embeddings | Partial. `runtime/adapters/llama-cpp/sys/src/lib.rs` uses the pinned native encode operation only for an encoder-only model declaring supported pooling. Model-aware token admission is applied on CPU. Native and SDK qualification remain open. | ADR-0011, ADR-0031 and ADR-0032; WP-0108/WP-0109 | An approved encoder fixture returns finite vectors through its native encode path and claimed client routes, with model-aware admission and explicit unsupported-mode errors |
 
 The accepted API requirements are model/backend-scoped. The tracked modes
 remain independent implementation and qualification obligations where the

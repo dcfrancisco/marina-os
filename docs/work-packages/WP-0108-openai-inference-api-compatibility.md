@@ -233,3 +233,20 @@ Lazy JSON constraints are enabled only when reasoning is absent or explicitly
 disabled by a supported template control. Leading thought output is also
 excluded from the trigger. Reasoning-enabled tool output keeps the existing
 edge validation, so thought examples cannot activate output grammar.
+
+### Model-declared pooled and encoder embedding paths
+
+The pinned adapter selects mean, CLS, or last pooling only from the model's
+own declaration. CPU decoder-only models decode and CPU encoder-only models
+with supported pooling encode. Pooling reads sequence zero and uses the native
+output width. The legacy unpooled decoder still uses its original token-output
+selection. Encoder-decoder, rank pooling, unspecified encoder pooling, and
+accelerated pooled/encoder placement do not advertise embedding support.
+
+The same adapter serves the OpenAI and Ollama routes. Tokenization precedes
+a separate transient host reservation, bounded by the model context and a
+512-token service limit. The estimated context and graph scratch allowance
+does not substitute for measured native peak memory. CPU qualification covers
+each mode and its expected dimension through the ignored native fixture and
+packaged SDKs. CAP-051 and CAP-052 extend the historical unpooled release profile
+under CAP-009 and CAP-015.

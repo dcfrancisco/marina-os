@@ -556,7 +556,9 @@ fn embeddings(
         });
         let values = match result {
             Ok(result) => result.values,
-            Err(error) => return respond_error(stream, 501, error.to_string()),
+            Err(error) => {
+                return respond_error(stream, embedding_error_status(&error), error.to_string())
+            }
         };
         data.push(json!({"object":"embedding","embedding":values,"index":index}));
     }
@@ -987,7 +989,13 @@ fn ollama_embeddings(
             input: input.clone(),
         }) {
             Ok(result) => embeddings.push(result.values),
-            Err(error) => return respond_ollama_error(stream, 501, error.to_string()),
+            Err(error) => {
+                return respond_ollama_error(
+                    stream,
+                    embedding_error_status(&error),
+                    error.to_string(),
+                )
+            }
         }
     }
     let total_duration_ns = duration_nanos(request_started.elapsed());
@@ -4693,6 +4701,13 @@ fn runtime_error_status(error: &oid_shared::RuntimeError) -> u16 {
         RuntimeError::NotImplemented(_) => 501,
         RuntimeError::ModelLifecycle(_) => 409,
         _ => 500,
+    }
+}
+
+fn embedding_error_status(error: &oid_shared::RuntimeError) -> u16 {
+    match error {
+        oid_shared::RuntimeError::NativeBackend(_) => 501,
+        _ => runtime_error_status(error),
     }
 }
 

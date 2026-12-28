@@ -185,6 +185,19 @@ The selection script defaults to the Qwen3.5 4B candidate; use `TALVIK_TEST_MODE
 
 Check ordinary chat, vision, automatic and required tools, well-formed complete arguments, streamed finish reasons and `[DONE]`, correlated result continuation, cancellation and a succeeding next request. Record exact model, build, settings and results. Use the broader recovery/SDK qualifiers listed in compatibility work packages before asserting the whole API profile is qualified.
 
+For embedding qualification on trusted candidate libraries, run the ignored
+`legacy_embedding_returns_a_vector_from_an_unpooled_decoder` fixture with
+`TALVIK_TEST_EMBEDDING_GGUF`. Run
+`declared_embedding_mode_returns_expected_native_width` separately for each
+verified CPU fixture with `TALVIK_TEST_POOLED_GGUF`,
+`TALVIK_TEST_EMBEDDING_DIM`, and `TALVIK_TEST_POOLING` (1 mean, 2 CLS, 3
+last). Set `TALVIK_TEST_ENCODER=1` for an encoder-only fixture. Use
+`cargo test -p oid-llama-cpp-sys <fixture> -- --ignored` only on an authorized
+target. Record model identity, routing, output width and numerical comparison
+with the pinned backend. Repeat single and batched inputs through the packaged
+OpenAI and Ollama clients, including oversized and unsupported mode responses.
+Pooled accelerator execution and hybrid encoder–decoder models remain open.
+
 ## 5. Prove the real VS Code workflow
 
 Follow the [preset setup notes](../examples/vscode/README.md). Start a fresh conversation in the known Maven workspace using **Talvik Coding**, and send exactly:

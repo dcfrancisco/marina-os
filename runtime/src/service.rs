@@ -2317,6 +2317,37 @@ impl RuntimeService for MarinaRuntime {
     }
 
     fn embeddings(&self, request: &EmbeddingsRequest) -> Result<EmbeddingsResult, RuntimeError> {
+        let _admission = self.generation_admission.lock().map_err(|_| {
+            RuntimeError::ModelLifecycle("embedding admission unavailable".to_owned())
+        })?;
+        let _residency = self.residency_lock.lock().map_err(|_| {
+            RuntimeError::ModelLifecycle("embedding model residency unavailable".to_owned())
+        })?;
+        let Some(tokens) = self.backends.embedding_token_count(request)? else {
+            return self.backends.embeddings(request);
+        };
+        let model = self
+            .models
+            .inspect(&request.model_id)
+            .ok_or_else(|| RuntimeError::ModelNotFound(request.model_id.clone()))?;
+        let hardware = self.hardware.snapshot();
+        let accounting = self.accounting(&hardware).ok_or_else(|| {
+            RuntimeError::ModelLifecycle("embedding accounting unavailable".to_owned())
+        })?;
+        // Reserve a separate transient context. The floor covers graph scratch
+        // uncertainty for the native short-input contract.
+        let transient = context_reservation(tokens, artifact_kv_rate(&model))?.max(64 * 1_048_576);
+        check_host_limits(
+            hardware.admission_available_bytes(),
+            accounting
+                .resident_weight_bytes
+                .saturating_add(accounting.retained_context_bytes),
+            transient.saturating_add(accounting.active_context_bytes),
+            transient.saturating_add(accounting.active_context_bytes),
+            &self.resource_policy,
+        )?;
+        self.active_load_bytes.store(transient, Ordering::Relaxed);
+        let _reservation = LoadReservation(&self.active_load_bytes);
         self.backends.embeddings(request)
     }
 
